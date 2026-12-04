@@ -56,10 +56,12 @@ Flags
   --max-concurrent <N>       Max concurrent Claude executions (default 8)
   --force                    Ignore resume state, re-run everything
   --runtime <id>             Model runtime: claude (default) | api | codex |
-                             gemini | ollama | copilot. Credentials are
+                             codex-cli | gemini | ollama | copilot |
+                             claude_pty | hermes_moa. Credentials are
                              checked up front (e.g. ollama cloud needs
                              OLLAMA_API_KEY); forwarded to the orchestrator
                              as run_phase.py --runtime <id>.
+                             codex-cli supports local-snapshot 01b/01e only.
   --budget <usd>             Cost cap (forwarded to orchestrator when supported)
   --output-dir <path>        Output directory (sets SPECA_OUTPUT_DIR)
   --no-tui                   Force plain-text pass-through (M6)

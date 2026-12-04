@@ -44,6 +44,9 @@ Outputs land in `outputs/<phase>_PARTIAL_*.json`. Browse with `speca-cli browse 
 
 Full setup details → **[Installation](https://speca.pages.dev/docs/getting-started/installation)** · **[Quickstart (5 min)](https://speca.pages.dev/docs/getting-started/quickstart)**.
 
+For local specification extraction through a signed-in Codex CLI, see
+[Codex CLI runtime](docs/codex-cli.md) (`--runtime codex-cli`, phases 01b/01e).
+
 ## Documentation
 
 All detailed documentation is unified on the documentation site at

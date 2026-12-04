@@ -1,6 +1,18 @@
 {
   "description": "A single specification URL discovered in Phase 01a.",
   "properties": {
+    "local_path": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Local Path"
+    },
     "status": {
       "default": "pending",
       "title": "Status",

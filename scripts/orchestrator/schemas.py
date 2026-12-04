@@ -163,6 +163,7 @@ class DiscoveredSpec(BaseModel):
     url: str
     title: str = ""
     status: str = "pending"
+    local_path: str | None = None
 
 
 class Phase01aState(BaseModel):

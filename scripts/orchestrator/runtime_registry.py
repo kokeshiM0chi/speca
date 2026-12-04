@@ -8,6 +8,8 @@ two runners are wired:
   circuit breaker, cost tracker, and resume scanner all line up.
 * ``api`` — APIRunner. Bare OpenRouter-style API client used for
   non-Claude models that speak the OpenAI chat-completions wire.
+* ``codex-cli`` — CodexCLIRunner. Codex CLI subprocess for local-snapshot
+  extraction phases 01b/01e, using CLI-managed authentication.
 
 Four additional runtimes are *registered* but not yet wired — they
 return a clear "not yet implemented" error if selected. Doing the
@@ -40,7 +42,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Literal
 
 
-RuntimeId = Literal["claude", "api", "codex", "gemini", "ollama", "copilot", "claude_pty", "hermes_moa"]
+RuntimeId = Literal["claude", "api", "codex", "codex-cli", "gemini", "ollama", "copilot", "claude_pty", "hermes_moa"]
 
 
 @dataclass(frozen=True)
@@ -206,8 +208,8 @@ def _probe_codex() -> RuntimeAvailability:
 
     We do NOT require the ``codex`` CLI to be installed; the orchestrator
     only needs ``OPENAI_API_KEY`` to authenticate against
-    ``api.openai.com/v1``. The CLI is still useful for chat-side flows
-    (see web/server/services/chat_runtime_codex.py) but is optional here.
+    ``api.openai.com/v1``. Select the separate ``codex-cli`` runtime to
+    invoke the installed CLI instead.
     """
 
     has_key = bool(os.environ.get("OPENAI_API_KEY"))
@@ -225,13 +227,23 @@ def _probe_codex() -> RuntimeAvailability:
             and "not logged" not in (proc.stdout or "").lower()
         )
         notes_list.append(
-            f"codex CLI on PATH ({'logged in' if logged_in else 'logged out'}) — only used by Web chat side."
+            f"codex CLI on PATH ({'logged in' if logged_in else 'logged out'}) — select codex-cli to use it."
         )
     return RuntimeAvailability(
         runtime_id="codex",
         available=has_key,
         implemented=True,
         notes=tuple(notes_list),
+    )
+
+
+def _probe_codex_cli() -> RuntimeAvailability:
+    return RuntimeAvailability(
+        runtime_id="codex-cli", available=_which("codex") is not None, implemented=True,
+        notes=("Runs codex exec using CLI-managed authentication and permissions.",
+               "Sign in with codex login yourself; no credential files are read by the runner.",
+               "Supports phases 01b/01e with local specification snapshots only.",
+               "Token/cost budget accounting is unavailable for this transport."),
     )
 
 
@@ -405,8 +417,14 @@ REGISTRY: dict[str, RuntimeDescriptor] = {
     ),
     "codex": RuntimeDescriptor(
         runtime_id="codex",
-        summary="OpenAI Chat API (codex CLI authenticates against this). Tool-calling enabled.",
+        summary="OpenAI Chat API via CodexAPIRunner; requires API credentials. Tool-calling enabled.",
         probe=_probe_codex,
+        implemented=True,
+    ),
+    "codex-cli": RuntimeDescriptor(
+        runtime_id="codex-cli",
+        summary="Codex CLI subprocess; local-snapshot extraction phases 01b/01e.",
+        probe=_probe_codex_cli,
         implemented=True,
     ),
     "gemini": RuntimeDescriptor(

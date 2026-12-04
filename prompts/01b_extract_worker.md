@@ -38,7 +38,7 @@ Execution hint: This worker prompt is invoked by the phase-01 async orchestrator
 
     2. **Process Each Item** (one SKILL call per URL):
        For each item in the batch:
-       a. **Invoke Skill**: Call `/subgraph-extractor` passing that item's `url` and `output_dir` = <ref id="graphs"/>.
+       a. **Invoke Skill**: Call `/subgraph-extractor` passing that item's `url` and `output_dir` = <ref id="graphs"/>. If the item includes `local_path`, also pass it to the skill and read that saved specification instead of fetching the URL. If a supplied local file is missing, report that item as failed rather than silently fetching a different document version.
           The skill reads one specification, extracts multiple program graphs, writes `.mmd` files, and returns a JSON result.
        b. **Collect Result**: Append the skill's returned JSON object to the results array.
        c. **Handle Errors**: If the skill fails for an item, log the error and continue to the next item.
@@ -84,7 +84,7 @@ Execution hint: This worker prompt is invoked by the phase-01 async orchestrator
 
   <data_sources>
     - **Skill**: `/subgraph-extractor` (called once per URL)
-    - **Queue File**: Contains `item_ids` (list of IDs) and `context_file` path. Read the context file to get item data keyed by ID, each with `url` (the specification URL to fetch).
+    - **Queue File**: Contains `item_ids` (list of IDs) and `context_file` path. Read the context file to get item data keyed by ID, each with `url` (the specification URL) and optionally `local_path` (the saved specification to read instead of fetching).
     - **MCP Tools**: `mcp__fetch__fetch`, `mcp__filesystem__write_text_file`
   </data_sources>
 </task>

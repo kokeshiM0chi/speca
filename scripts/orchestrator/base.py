@@ -243,6 +243,13 @@ class BaseOrchestrator(ABC):
         elif runner_type == "codex":
             self.runner = CodexAPIRunner(**runner_kwargs)
             print(f"  Runner: CodexAPIRunner (model={self.runner.model})")
+        elif runner_type == "codex-cli":
+            from .codex_cli_runner import CodexCLIRunner
+
+            if self.config.phase_id not in CodexCLIRunner.SUPPORTED_PHASES:
+                raise PhaseAbortError("codex-cli supports phases 01b and 01e only.")
+            self.runner = CodexCLIRunner(**runner_kwargs, archiver=self.archiver, max_retries=0)
+            print("  Runner: Codex CLI (CLI-managed authentication; cost accounting unavailable)")
         elif runner_type == "gemini":
             self.runner = GeminiAPIRunner(**runner_kwargs)
             print(f"  Runner: GeminiAPIRunner (model={self.runner.model})")

@@ -21,10 +21,12 @@ export const PROVIDER_IDS = [
   "claude",
   "api",
   "codex",
+  "codex-cli",
   "gemini",
   "ollama",
   "copilot",
   "claude_pty",
+  "hermes_moa",
 ] as const;
 export type ProviderId = (typeof PROVIDER_IDS)[number];
 
@@ -104,6 +106,11 @@ export const PROVIDERS: Record<ProviderId, ProviderDescriptor> = {
     summary: "OpenAI Chat API (codex).",
     validate: (env) => requireEnv(env, "OPENAI_API_KEY", "Export an OpenAI API key."),
   },
+  "codex-cli": {
+    id: "codex-cli",
+    summary: "Codex CLI with CLI-managed authentication; local-snapshot phases 01b/01e.",
+    validate: () => ok(),
+  },
   gemini: {
     id: "gemini",
     summary: "Google Gemini via its OpenAI compatibility endpoint.",
@@ -140,6 +147,11 @@ export const PROVIDERS: Record<ProviderId, ProviderDescriptor> = {
     // Same credential story as `claude` — the CLI owns its auth store.
     // Platform support (POSIX pty / pywinpty on Windows) is probed on the
     // Python side at runner construction, where the actionable error lives.
+    validate: () => ok(),
+  },
+  hermes_moa: {
+    id: "hermes_moa",
+    summary: "Existing Hermes proxy Mixture-of-Agents runtime; setup is checked by Python.",
     validate: () => ok(),
   },
 };
