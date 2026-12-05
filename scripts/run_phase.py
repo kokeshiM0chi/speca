@@ -761,8 +761,33 @@ def _configure_io_for_utf8() -> None:
             pass
 
 
+def _load_env_file_from_argv() -> None:
+    """Load ``.env`` (or ``--env-file`` / ``SPECA_ENV_FILE``) before argparse.
+
+    Must run before anything reads os.environ (runtime registry, output dir,
+    02c resolution mode, ...). Shell-exported variables win over the file.
+    Only key names are printed — never values, which may hold API keys.
+    """
+    from orchestrator.envfile import load_env_file, resolve_env_file
+
+    path, explicit = resolve_env_file(sys.argv[1:])
+    if path is None:
+        return
+    if not path.is_file():
+        print(f"ERROR: env file not found: {path}", file=sys.stderr)
+        sys.exit(2)
+    try:
+        applied = load_env_file(path)
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        sys.exit(2)
+    keys = ", ".join(applied) if applied else "(none — all already set in shell)"
+    print(f"Loaded env file {path}: {keys}", file=sys.stderr)
+
+
 def main():
     _configure_io_for_utf8()
+    _load_env_file_from_argv()
 
     parser = argparse.ArgumentParser(
         description="Unified phase runner for security audit pipeline (Makefile replacement)",
@@ -934,6 +959,20 @@ def main():
         help="Print a table of registered runtimes with availability + "
              "implementation status, then exit. Useful before kicking off "
              "a long run on a fresh machine.",
+    )
+    parser.add_argument(
+        "--env-file",
+        default=None,
+        metavar="PATH",
+        help="Load environment variables from PATH before running "
+             "(default: ./.env if present; also settable via SPECA_ENV_FILE). "
+             "Variables already exported in the shell take precedence. "
+             "See .env.example.",
+    )
+    parser.add_argument(
+        "--no-env-file",
+        action="store_true",
+        help="Do not load ./.env (or SPECA_ENV_FILE).",
     )
 
     # Archive flags

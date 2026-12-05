@@ -94,6 +94,10 @@ Phases 01e, 02c, 03, and 04 use **inlined prompts** (no skill fork) — all anal
 
 ### Environment Variables
 
+`scripts/run_phase.py` auto-loads `./.env` at startup (`--env-file PATH` / `SPECA_ENV_FILE` to pick another file, `--no-env-file` to disable). Shell-exported values and CLI flags take precedence over the file. Template with all knobs: `.env.example` (loader: `scripts/orchestrator/envfile.py`).
+
+- `ORCHESTRATOR_RUNNER` — Runtime (`claude` default, `codex`, `gemini`, `ollama`, `api`, `copilot`, ...). Equivalent to `--runtime`. `codex` calls the OpenAI API directly via `CodexAPIRunner` and needs `OPENAI_API_KEY` (+ optional `OPENAI_MODEL`, `OPENAI_BASE_URL`); API runtimes expose only Read/Grep/Glob/Write, so use `SPECA_02C_RESOLUTION=graph` and `SPECA_SEARCH_BACKEND=none`.
+
 - `KEYWORDS`, `SPEC_URLS` — Phase 01a discovery inputs
 - `SPECA_01A_SCOPE` — Filter Phase 01a state before 01b consumes it. Values: `all` (default), `primary`, `primary+1hop`, or a positive integer N. Equivalent to the `--01a-scope` CLI flag (the flag wins when both are set).
 - `FORCE_EXECUTE=1` — Bypass resume (set automatically by `--force` flag)

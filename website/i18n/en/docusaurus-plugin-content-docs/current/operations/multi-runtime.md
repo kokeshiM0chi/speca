@@ -210,6 +210,69 @@ Audit pipeline only (not used by the chat side).
 
 ---
 
+## Configure with a `.env` file
+
+Instead of exporting runtime selection and API keys by hand every time, put them in a `.env` file. `scripts/run_phase.py` loads `.env` from the current directory automatically on startup.
+
+```bash
+cp .env.example .env      # copy the template
+$EDITOR .env              # fill in OPENAI_API_KEY etc.
+uv run python3 scripts/run_phase.py --phase 01e 02c 03 04 --workers 4
+```
+
+On startup only the **key names** that were loaded are printed (never the values):
+
+```text
+Loaded env file /path/to/speca/.env: ORCHESTRATOR_RUNNER, OPENAI_API_KEY, OPENAI_MODEL, ...
+```
+
+### Example `.env` for codex
+
+```bash
+ORCHESTRATOR_RUNNER=codex
+OPENAI_API_KEY=sk-...          # API key (a ChatGPT-plan `codex login` is not used by the audit pipeline)
+OPENAI_MODEL=gpt-4o
+
+# Non-Claude runtimes cannot use the tree-sitter MCP, so run 02c in
+# graph mode (no LLM / no MCP needed)
+SPECA_02C_RESOLUTION=graph
+SPECA_TARGET_WORKSPACE=/path/to/target-repo   # checkout of the commit in TARGET_INFO.json
+
+# Phase 05 has no WebSearch/WebFetch, so run on internal evidence only
+SPECA_SEARCH_BACKEND=none
+```
+
+Every other setting (gemini / ollama keys, tuning knobs such as `SPECA_API_MAX_TOKENS`) is documented with comments in [`.env.example`](https://github.com/NyxFoundation/speca/blob/main/.env.example) at the repository root.
+
+### Loading rules
+
+| Item | Behavior |
+|---|---|
+| Which file | `--env-file PATH` > `SPECA_ENV_FILE` env var > `.env` in the current directory (only if present) |
+| Disable | `--no-env-file` |
+| Precedence | **Values already exported in the shell win over `.env`**; `FOO=x uv run ...` overrides for one run |
+| CLI flags | Flags such as `--runtime` / `--code-resolution` / `--search-backend` win over `.env` |
+| Syntax | `KEY=value`, `export KEY=value`, `"..."` / `'...'` quotes, `#` comments (outside quotes, preceded by whitespace) |
+| Errors | An explicitly requested file that is missing, or a malformed line, stops with exit 2 |
+
+:::warning
+`.env` is git-ignored. Never commit a file containing API keys — only the `.env.example` template is committed.
+:::
+
+### Which phases run on the codex runtime
+
+API-style runtimes (codex / gemini / ollama / api) give the model only Read / Grep / Glob / Write tools. Therefore:
+
+| Phase | Runs on codex etc. | Notes |
+|---|---|---|
+| 01a / 01b | ✗ | Need fetch / filesystem MCP and skills; run with claude or reuse existing outputs |
+| 01e | ✅ | Requires `BUG_BOUNTY_SCOPE.json` |
+| 02c | ✅ (graph mode) | `SPECA_02C_RESOLUTION=graph` + `SPECA_TARGET_WORKSPACE` |
+| 03 / 04 | ✅ | |
+| 05 | ✅ (`SPECA_SEARCH_BACKEND=none`) | No external search |
+
+---
+
 ## Pick a runtime from the CLI
 
 ### List availability

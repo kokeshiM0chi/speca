@@ -164,6 +164,69 @@ audit pipeline 専用 (Chat 側では使わない)。
 
 ---
 
+## `.env` ファイルで設定する
+
+runtime の選択や API キーなどの環境変数は、毎回 `export` する代わりに `.env` ファイルにまとめて書けます。`scripts/run_phase.py` は起動時にカレントディレクトリの `.env` を自動で読み込みます。
+
+```bash
+cp .env.example .env      # テンプレートをコピー
+$EDITOR .env              # OPENAI_API_KEY などを記入
+uv run python3 scripts/run_phase.py --phase 01e 02c 03 04 --workers 4
+```
+
+起動すると、読み込んだ **キー名だけ** が表示されます（値は表示しません）:
+
+```text
+Loaded env file /path/to/speca/.env: ORCHESTRATOR_RUNNER, OPENAI_API_KEY, OPENAI_MODEL, ...
+```
+
+### codex で回す場合の `.env` 例
+
+```bash
+ORCHESTRATOR_RUNNER=codex
+OPENAI_API_KEY=sk-...          # API 用キー（ChatGPT プランの codex login は audit では使われない）
+OPENAI_MODEL=gpt-4o
+
+# codex など claude 以外の runtime は tree-sitter MCP を使えないため、
+# 02c は LLM/MCP 不要の graph モードで回す
+SPECA_02C_RESOLUTION=graph
+SPECA_TARGET_WORKSPACE=/path/to/target-repo   # TARGET_INFO.json のコミットをチェックアウトしたもの
+
+# 05 は WebSearch/WebFetch が無いので内部証拠のみで実行
+SPECA_SEARCH_BACKEND=none
+```
+
+その他の設定項目（gemini / ollama のキー、`SPECA_API_MAX_TOKENS` などの調整用変数）は、リポジトリ直下の [`.env.example`](https://github.com/NyxFoundation/speca/blob/main/.env.example) にコメント付きで載っています。
+
+### 読み込みのルール
+
+| 項目 | 挙動 |
+|---|---|
+| 読み込むファイル | `--env-file PATH` > `SPECA_ENV_FILE` 環境変数 > カレントディレクトリの `.env`（存在する場合のみ） |
+| 無効化 | `--no-env-file` |
+| 優先順位 | **シェルで export 済みの値が `.env` より優先**。`FOO=x uv run ...` で一時的に上書きできる |
+| CLI フラグとの関係 | `--runtime` / `--code-resolution` / `--search-backend` などのフラグは `.env` の値より優先 |
+| 書式 | `KEY=value`、`export KEY=value`、`"..."` / `'...'` のクォート、`#` コメント（クォート外で直前に空白がある場合）|
+| エラー | 明示指定したファイルが無い場合や書式エラーの行がある場合は exit 2 で停止 |
+
+:::warning
+`.env` は `.gitignore` 済みです。API キーを書いたファイルをコミットしないでください。コミットしてよいのはテンプレートの `.env.example` だけです。
+:::
+
+### codex runtime で動くフェーズ
+
+API 系 runtime（codex / gemini / ollama / api）がモデルに渡すツールは Read / Grep / Glob / Write だけです。そのため:
+
+| Phase | codex 等で実行 | 備考 |
+|---|---|---|
+| 01a / 01b | ✗ | fetch / filesystem MCP とスキルが必要。claude で実行するか既存出力を使う |
+| 01e | ✅ | `BUG_BOUNTY_SCOPE.json` が必要 |
+| 02c | ✅（graph モード） | `SPECA_02C_RESOLUTION=graph` + `SPECA_TARGET_WORKSPACE` |
+| 03 / 04 | ✅ | |
+| 05 | ✅（`SPECA_SEARCH_BACKEND=none`） | 外部検索なし |
+
+---
+
 ## CLI で runtime を選ぶ
 
 ### 一覧と availability の確認
