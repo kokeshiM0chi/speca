@@ -1,0 +1,195 @@
+# README for kokeshi — `.env` で設定して一発実行する手順
+
+[README.md](README.md) の Quick start と同じく **01a → 01b → 01e → 02c → 03 → 04** の全フェーズを実行します。違いは次の2点です。
+
+- 設定（使うモデル、API キー、対象リポジトリの場所など）を **`.env` ファイル1つ** にまとめる
+- **`bash scripts/run_kokeshi.sh` の1コマンド** で全フェーズを順番に実行する
+
+```text
+01a 仕様収集 ─ 01b 仕様の図式化      ← 常に claude で実行（MCP とスキルが必要なため）
+01e プロパティ生成 ─ 02c コード対応づけ ─ 03 監査 ─ 04 誤検知フィルタ
+                                      ← .env の ORCHESTRATOR_RUNNER で実行（codex など）
+```
+
+---
+
+## 1. 必要なもの
+
+| ツール | 用途 | 確認コマンド |
+|---|---|---|
+| git | リポジトリの取得 | `git --version` |
+| [uv](https://docs.astral.sh/uv/) | Python 環境 | `uv --version` |
+| Node.js 20+ / npm | Claude Code CLI のインストール | `node --version` |
+| Claude Code CLI | 01a / 01b の実行 | `claude --version` |
+| OpenAI API キー | 01e〜04 を codex で実行する場合 | — |
+
+> codex ランタイムは **Codex CLI を使わず OpenAI API を直接呼びます**。ChatGPT プランの `codex login` では動かないので、API の従量課金キー（`sk-...`）を用意してください。
+
+## 2. セットアップ（最初の1回だけ）
+
+```bash
+git clone git@github.com:kokeshiM0chi/speca.git
+cd speca
+git checkout kokeshi
+
+# Python 依存（02c graph モード用の Tree-sitter も入れる）
+uv sync --extra graph-02c
+
+# Claude Code CLI とログイン（01a / 01b 用）
+npm install -g @anthropic-ai/claude-code
+claude auth login
+
+# MCP サーバの登録と確認（01a / 01b 用）
+bash scripts/setup_mcp.sh
+bash scripts/setup_mcp.sh --verify
+```
+
+## 3. 監査対象の設定ファイルを用意する
+
+`outputs/` に次の2ファイルが必要です。
+
+**`outputs/TARGET_INFO.json`**：監査対象のリポジトリとコミット
+
+```json
+{
+  "project_name": "geth-audit",
+  "target_repo": "https://github.com/ethereum/go-ethereum",
+  "target_commit": "v1.14.0",
+  "target_language": "Go",
+  "target_layer": "execution",
+  "description": "go-ethereum v1.14.0"
+}
+```
+
+**`outputs/BUG_BOUNTY_SCOPE.json`**：監査範囲と重大度の定義（無いと 01e で停止します）
+
+```json
+{
+  "program_name": "geth-audit",
+  "in_scope": ["core/", "eth/", "p2p/"],
+  "out_of_scope": ["tests/", "docs/", "build/"],
+  "severity_classification": {
+    "CRITICAL": { "description": "Consensus failure, fund loss", "cwe": ["CWE-682"], "examples": [] },
+    "HIGH":     { "description": "Node crash from remote input", "cwe": ["CWE-400"], "examples": [] },
+    "MEDIUM":   { "description": "Partial DoS, info disclosure", "cwe": ["CWE-200"], "examples": [] },
+    "LOW":      { "description": "Quality issues", "cwe": [], "examples": [] }
+  }
+}
+```
+
+各フィールドの詳しい説明は [設定ファイル](website/docs/getting-started/config-files.md) を参照してください。手で書く代わりに `npx speca-cli@latest init` を使って対話形式で作ることもできます。
+
+## 4. `.env` を作る
+
+```bash
+cp .env.example .env
+```
+
+`.env` を開き、少なくとも次の項目を自分の環境に合わせて書き換えます。
+
+```bash
+# 01e〜04 を動かすランタイム（claude / codex / gemini / ollama など）
+ORCHESTRATOR_RUNNER=codex
+
+# codex の場合
+OPENAI_API_KEY=sk-...
+OPENAI_MODEL=gpt-4o
+
+# 02c を LLM / MCP なしで解決する（claude 以外では必須）
+SPECA_02C_RESOLUTION=graph
+SPECA_TARGET_WORKSPACE=target_workspace   # run_kokeshi.sh が自動で clone する場所
+
+# 01a で集める仕様書（どちらもカンマ区切り）
+KEYWORDS=geth,ethereum client,execution specs,EIP
+SPEC_URLS=https://ethereum.github.io/execution-specs/src/,https://geth.ethereum.org/docs
+```
+
+その他の項目（gemini / ollama のキー、トークン数やターン数の上限など）は `.env.example` のコメントを見てください。
+
+> `.env` は `.gitignore` 済みです。API キーを書いたファイルは **コミットしない** でください。
+
+全フェーズを Claude で動かしたい場合は `ORCHESTRATOR_RUNNER=claude` にし、`SPECA_02C_RESOLUTION` の行を消すか `llm` にしてください（02c が tree-sitter MCP を使う本来の方式になります）。
+
+## 5. 実行する
+
+```bash
+bash scripts/run_kokeshi.sh --workers 4
+```
+
+スクリプトは次の順で処理します。
+
+1. `.env`、`outputs/TARGET_INFO.json`、`outputs/BUG_BOUNTY_SCOPE.json`、`claude` コマンドがそろっているか確認する
+2. `target_workspace/` が無ければ、`TARGET_INFO.json` のリポジトリを clone し、指定コミットを checkout する
+3. 01a と 01b を **claude** で実行する
+4. 01e、02c、03、04 を **`.env` の `ORCHESTRATOR_RUNNER`** で実行する
+
+起動時には `.env` から読み込んだキー名だけが表示され、値は表示されません。
+
+```text
+Loaded env file .env: ORCHESTRATOR_RUNNER, OPENAI_API_KEY, OPENAI_MODEL, ...
+```
+
+後ろに付けた引数は、そのまま `run_phase.py` に渡されます。
+
+| 例 | 効果 |
+|---|---|
+| `--workers 4` | 各フェーズの並列ワーカー数 |
+| `--max-concurrent 16` | 同時に実行する LLM 呼び出しの上限 |
+| `--force` | 途中結果を無視して最初からやり直す |
+| `--env-file .env.gemini` | 別の設定ファイルを使う（`SPECA_ENV_FILE=.env.gemini bash scripts/run_kokeshi.sh` でも可） |
+
+途中で止まっても、もう一度同じコマンドを実行すれば処理済みの項目は飛ばして続きから再開します。
+
+## 6. 結果を見る
+
+| ファイル | 内容 |
+|---|---|
+| `outputs/04_PARTIAL_*.json` | **最終結果**。`CONFIRMED_VULNERABILITY` / `CONFIRMED_POTENTIAL` が要確認の脆弱性 |
+| `outputs/03_PARTIAL_*.json` | 監査（証明の試み）の結果 |
+| `outputs/01e_PARTIAL_*.json` | 生成されたセキュリティプロパティ |
+| `outputs/{phase}_RUN_MANIFEST.json` | 使ったモデルと設定の記録（codex など API ランタイムのみ） |
+| `outputs/logs/` | 各バッチの実行ログ |
+
+TUI で一覧するには次のコマンドを使います。
+
+```bash
+npx speca-cli@latest browse outputs/04_PARTIAL_*.json
+```
+
+## 7. フェーズを個別に実行する
+
+スクリプトを使わずに、特定のフェーズだけ実行することもできます。この場合も `.env` は自動で読み込まれます。
+
+```bash
+# 状態確認（どのランタイムが使えるか）
+uv run python3 scripts/run_phase.py --list-runtimes
+
+# 03 と 04 だけやり直す
+uv run python3 scripts/run_phase.py --phase 03 04 --force --workers 4
+
+# 一時的に別のランタイムで実行する（コマンドラインのフラグが .env より優先）
+uv run python3 scripts/run_phase.py --phase 04 --runtime claude
+```
+
+設定値の優先順位は **コマンドラインのフラグ > シェルで export した値 > `.env`** です。
+
+## 8. うまくいかないとき
+
+| 症状 | 対処 |
+|---|---|
+| `ERROR: .env not found` | `cp .env.example .env` で作成する |
+| `ERROR: outputs/TARGET_INFO.json not found` | 手順 3 のファイルを作成する |
+| `--list-runtimes` で codex が `[..]` のまま | `.env` の `OPENAI_API_KEY` が空になっていないか確認する |
+| `02c(graph): SPECA_TARGET_WORKSPACE not set/found` | `target_workspace/` が存在するか、`uv sync --extra graph-02c` を済ませたか確認する |
+| 01a / 01b が MCP エラーで失敗する | `bash scripts/setup_mcp.sh --verify` と `claude auth login` を確認する |
+| 監査対象のコミットを変えたい | `TARGET_INFO.json` を書き換え、`rm -rf target_workspace` してから再実行する |
+
+### 制限事項
+- codex などの API ランタイムでモデルが使えるツールは Read / Grep / Glob / Write だけです。01a / 01b を claude で実行するのはこのためです。
+- モデルによって結果の量と質は変わります。同じ対象を比較するときはモデルをそろえてください。
+
+## 関連ドキュメント
+- [README.md](README.md)：プロジェクト全体の概要
+- [Multi-runtime バックエンド](website/docs/operations/multi-runtime.md)：各ランタイムの詳細と `.env` の読み込みルール
+- [設定ファイル](website/docs/getting-started/config-files.md)：`TARGET_INFO.json` と `BUG_BOUNTY_SCOPE.json` のスキーマ
+- [パイプライン概要](website/docs/pipeline/overview.md)：各フェーズの役割
