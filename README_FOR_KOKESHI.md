@@ -11,6 +11,134 @@
                                       ← .env の ORCHESTRATOR_RUNNER で実行（codex など）
 ```
 
+社内の設計書・要件定義書を使って監査する場合は、まず次の「通しの手順」を見てください。各手順の詳細は、後ろの節 1〜8 にあります。
+
+---
+
+## 社内設計書で監査する：通しの手順
+
+社内システムにある設計書・要件定義書（Markdown）をスキル `/internal-spec-fetch` で取得し、その保存先を SPECA に指定して、監査結果が出るまでの流れです。
+
+```text
+社内システム ──(MCP)──▶ /internal-spec-fetch ──▶ internal_specs/   ← 取得先
+                                                    │  .env の SPECA_LOCAL_SPEC_DIR で指定
+                                                    ▼
+                           bash scripts/run_kokeshi.sh ──▶ outputs/04_PARTIAL_*.json
+```
+
+### 手順 1. セットアップ（最初の1回だけ）
+[2. セットアップ](#2-セットアップ最初の1回だけ) の手順をすべて済ませます。
+
+### 手順 2. 社内システムの MCP サーバーを Claude Code に接続する（最初の1回だけ）
+設計書がある社内システム（Confluence、Notion、Google Drive、ファイルサーバなど）の MCP サーバーを登録します。コマンドの中身は MCP サーバーごとに違うので、そのサーバーの説明に従ってください。
+
+```bash
+claude mcp add <サーバー名> -- <起動コマンド>    # 例。実際の書き方はサーバーの説明を参照
+claude mcp list                                  # 登録されて接続できているか確認
+```
+
+> この MCP サーバーを使うのは手順 5 のスキル実行時だけで、SPECA のパイプライン（01a〜04）からは使いません。`scripts/setup_mcp.sh` に追加する必要はありません。
+
+### 手順 3. 監査対象のコードの情報を用意する
+`outputs/TARGET_INFO.json`（監査するリポジトリとコミット）と `outputs/BUG_BOUNTY_SCOPE.json`（監査範囲と重大度）を作ります。書き方は [3. 監査対象の設定ファイルを用意する](#3-監査対象の設定ファイルを用意する) を見てください。
+
+### 手順 4. `.env` を作り、取得先のフォルダを決める
+
+```bash
+cp .env.example .env
+```
+
+`.env` に、ランタイムの設定（[4. `.env` を作る](#4-env-を作る)）と、**設計書の取得先フォルダ**を書きます。
+
+```bash
+ORCHESTRATOR_RUNNER=codex
+OPENAI_API_KEY=sk-...
+OPENAI_MODEL=gpt-4o
+SPECA_02C_RESOLUTION=graph
+SPECA_TARGET_WORKSPACE=target_workspace
+
+# 設計書の取得先（＝ SPECA が読む場所）
+SPECA_LOCAL_SPEC_DIR=internal_specs
+```
+
+- スキルはこの `SPECA_LOCAL_SPEC_DIR` を読んで保存先を決めます。**スキルを実行する前に設定**しておくと、取得先と SPECA が読む場所が必ず一致します。省略すると `internal_specs` になり、スキルが `.env` に追記します。
+- `internal_specs/` 以外のフォルダにする場合は、そのフォルダが `.gitignore` に入っているか確認してください（入っていなければ、スキルが追加を提案します）。
+- `SPECA_LOCAL_SPEC_DIR` を設定すると、`KEYWORDS` / `SPEC_URLS` は使われません。
+
+### 手順 5. スキルで設計書を取得する
+このリポジトリのフォルダで Claude Code を起動し、**ルートディレクトリを指定して**スキルを実行します。
+
+```bash
+cd speca
+claude
+```
+
+```text
+/internal-spec-fetch <ルートディレクトリのパス・ID・URL>
+```
+
+例：`/internal-spec-fetch https://example.atlassian.net/wiki/spaces/PAY/pages/123456` や `/internal-spec-fetch /shared/design/payment` など。
+
+スキルは次の順で進みます。途中で2回、確認を求められます。
+
+1. ルート以下を MCP で再帰的にたどり、Markdown の件数とツリーを表示する → **内容を確認して続行を指示する**
+2. すべての Markdown を、ディレクトリ構成を保ち、内容を変えずに取得先へ保存する
+3. `<取得先>/_FETCH_MANIFEST.json` に、取得元・版・SHA-256・新規／更新／変更なしを記録する
+4. 取得元から消えたのにローカルに残っているファイルがあれば一覧にする → **削除するか答える**
+5. 件数のまとめと、次に実行するコマンドを表示する
+
+### 手順 6. 取得結果を確認する
+
+```bash
+find internal_specs -name '*.md' | sort          # 取得されたファイル
+cat internal_specs/_FETCH_MANIFEST.json          # 取得元と版の記録
+```
+
+監査に含めたくないファイル（議事録など）があれば、`.env` で除外できます。
+
+```bash
+SPECA_LOCAL_SPEC_EXCLUDE=minutes/**,archive/**
+```
+
+### 手順 7. 監査を実行する
+
+```bash
+bash scripts/run_kokeshi.sh --workers 4
+```
+
+01a の実行時に、取得先から読み込んだ設計書の一覧がターミナルに表示されます。意図した文書がそろっているか確認してください。
+
+```text
+  01a (local): 12 documents from internal_specs -> outputs/01a_STATE.json
+    - local://design/payment/gateway.md  sha256:3f9a1c0e7b2d  決済ゲートウェイ 設計書
+    - local://requirements/payment.md    sha256:9be04d71a5c3  決済機能 要件定義書
+    ...
+```
+
+その後 01b〜04 が自動で進みます。詳しくは [5. 実行する](#5-実行する) を見てください。
+
+### 手順 8. 結果を見て、元の設計書までたどる
+最終結果は `outputs/04_PARTIAL_*.json` です（見方は [6. 結果を見る](#6-結果を見る)）。どの設計書で監査したかは、次の3つのファイルでたどれます。
+
+| ファイル | 分かること |
+|---|---|
+| `outputs/01b_SUBGRAPH_INDEX.json` | 設計書（`local://…`）ごとに、そこから抽出された状態遷移図の一覧 |
+| `outputs/01a_STATE.json` | 監査に使った各ファイルの SHA-256（＝どの版で監査したか） |
+| `internal_specs/_FETCH_MANIFEST.json` | そのファイルの取得元 URL・版・SHA-256 |
+
+`01a_STATE.json` と `_FETCH_MANIFEST.json` の SHA-256 が一致すれば、監査に使った内容が取得元のその版と同じだと確認できます。
+
+> 現状、個々の検出結果（property）には、元になった設計書が直接は記録されていません。検出結果の内容と `01b_SUBGRAPH_INDEX.json` の図の一覧を照らし合わせて特定してください。
+
+### 設計書が更新されたとき
+手順 5 のスキルをもう一度実行して取り直してから、**`--force` を付けて**監査を再実行します。付けないと、01b が処理済みの設計書を飛ばし、古い内容のまま監査が進みます。
+
+```bash
+bash scripts/run_kokeshi.sh --workers 4 --force
+```
+
+> **社内情報の取り扱い**：設計書の内容は LLM の提供元（01b は Anthropic、01e 以降を codex にするなら OpenAI も）に送られます。社内規程で許可されているか、事前に確認してください。`internal_specs/` と `outputs/` 以下は公開リポジトリに push しないでください。
+
 ---
 
 ## 1. 必要なもの
@@ -30,7 +158,7 @@
 ```bash
 git clone git@github.com:kokeshiM0chi/speca.git
 cd speca
-git checkout kokeshi
+git checkout kokeshi-for-ly
 
 # Python 依存（02c graph モード用の Tree-sitter も入れる）
 uv sync --extra graph-02c
