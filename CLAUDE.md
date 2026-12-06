@@ -99,6 +99,7 @@ Phases 01e, 02c, 03, and 04 use **inlined prompts** (no skill fork) — all anal
 - `ORCHESTRATOR_RUNNER` — Runtime (`claude` default, `codex`, `gemini`, `ollama`, `api`, `copilot`, ...). Equivalent to `--runtime`. `codex` calls the OpenAI API directly via `CodexAPIRunner` and needs `OPENAI_API_KEY` (+ optional `OPENAI_MODEL`, `OPENAI_BASE_URL`); API runtimes expose only Read/Grep/Glob/Write, so use `SPECA_02C_RESOLUTION=graph` and `SPECA_SEARCH_BACKEND=none`.
 
 - `KEYWORDS`, `SPEC_URLS` — Phase 01a discovery inputs
+- `SPECA_LOCAL_SPEC_DIR` — Phase 01a local mode: build `01a_STATE.json` from a directory of Markdown docs (internal design/requirement specs) instead of crawling. No LLM; files are snapshotted to `outputs/01a_local_specs/` (git-ignored) with sha256 provenance, and 01b reads them via `local_path` (`local://` URLs). Filter with `SPECA_LOCAL_SPEC_INCLUDE` / `SPECA_LOCAL_SPEC_EXCLUDE` (comma-separated globs). Code: `scripts/orchestrator/local_specs.py`.
 - `SPECA_01A_SCOPE` — Filter Phase 01a state before 01b consumes it. Values: `all` (default), `primary`, `primary+1hop`, or a positive integer N. Equivalent to the `--01a-scope` CLI flag (the flag wins when both are set).
 - `FORCE_EXECUTE=1` — Bypass resume (set automatically by `--force` flag)
 - `CLAUDE_CODE_PERMISSIONS=bypassPermissions` — Used in CI

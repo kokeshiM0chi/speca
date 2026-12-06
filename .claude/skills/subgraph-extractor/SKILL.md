@@ -32,7 +32,7 @@ The caller provides:
 
 ## Procedure
 
-1. **Read Specification**: If `local_path` is provided and the file exists, read from it. Otherwise, fetch the content from `url` using `mcp__fetch__fetch`.
+1. **Read Specification**: If `local_path` is provided and the file exists, read from it. Otherwise, fetch the content from `url` using `mcp__fetch__fetch`. A `url` starting with `local://` is an internal document with no network location: read it ONLY from `local_path` and never try to fetch it.
 
 2. **Identify Functional Units**: Break down the document into logical units:
    - Function definitions

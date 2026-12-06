@@ -38,7 +38,7 @@ Execution hint: This worker prompt is invoked by the phase-01 async orchestrator
 
     2. **Process Each Item** (one SKILL call per URL):
        For each item in the batch:
-       a. **Invoke Skill**: Call `/subgraph-extractor` passing that item's `url` and `output_dir` = <ref id="graphs"/>.
+       a. **Invoke Skill**: Call `/subgraph-extractor` passing that item's `url` and `output_dir` = <ref id="graphs"/>. If the item has a `local_path` field, ALSO pass `local_path` — the skill must then read the specification from that file (it is a local snapshot; `local://` URLs cannot be fetched).
           The skill reads one specification, extracts multiple program graphs, writes `.mmd` files, and returns a JSON result.
        b. **Collect Result**: Append the skill's returned JSON object to the results array.
        c. **Handle Errors**: If the skill fails for an item, log the error and continue to the next item.

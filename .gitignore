@@ -300,3 +300,7 @@ outputs/20*Z-*/
 
 # Per-run trace archives (issue #32 — archive substrate)
 .speca/
+
+# Phase 01a local mode: internal design docs must never be committed
+outputs/01a_local_specs/
+internal_specs/

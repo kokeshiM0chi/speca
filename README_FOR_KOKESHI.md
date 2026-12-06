@@ -110,6 +110,62 @@ SPEC_URLS=https://ethereum.github.io/execution-specs/src/,https://geth.ethereum.
 
 全フェーズを Claude で動かしたい場合は `ORCHESTRATOR_RUNNER=claude` にし、`SPECA_02C_RESOLUTION` の行を消すか `llm` にしてください（02c が tree-sitter MCP を使う本来の方式になります）。
 
+## 4b. 社内の設計書・要件定義書を使う場合（任意）
+
+Web 上の仕様書を集める代わりに、**フォルダに置いた Markdown の設計書** を入力にできます。
+
+### ① 設計書を Markdown でフォルダに保存する
+Confluence、Notion、Google Drive などの MCP を使い、設計書を Markdown としてフォルダにまとめます。たとえば Claude Code で次のように頼めます。
+
+```text
+Confluence の「決済基盤」スペースにある設計書と要件定義書を、
+ページごとに Markdown で ./internal_specs/ 以下に保存して
+```
+
+サブフォルダに分けても構いません（例：`internal_specs/design/…`、`internal_specs/requirements/…`）。`internal_specs/` は `.gitignore` 済みです。
+
+### ② `.env` でフォルダを指定する
+
+```bash
+SPECA_LOCAL_SPEC_DIR=internal_specs                # 設計書を入れたフォルダ（絶対パスも可）
+# SPECA_LOCAL_SPEC_INCLUDE=**/*.md,**/*.markdown   # 対象にするファイル（既定値）
+# SPECA_LOCAL_SPEC_EXCLUDE=minutes/**,archive/**   # 除外するファイル（議事録など）
+```
+
+`SPECA_LOCAL_SPEC_DIR` を設定すると、`KEYWORDS` / `SPEC_URLS` は使われません。あとは手順 5 と同じく `bash scripts/run_kokeshi.sh` を実行します。
+
+### 何が起きるか
+- **01a**：Web を巡回せず、フォルダ内の Markdown を一覧にします（LLM は使いません）。隠しファイル（`.git` など）とシンボリックリンクは対象外です。
+- 対象のファイルは `outputs/01a_local_specs/` に**コピーして保存**され、01b はこのコピーを読みます。
+- **01b 以降**：通常の Web 仕様書の場合と同じように処理されます。
+
+### どの設計書を入れたかの記録
+`outputs/01a_STATE.json` に、処理した全ファイルが記録されます。
+
+```json
+{
+  "url": "local://design/auth.md",
+  "title": "認証基盤 設計書",
+  "local_path": "outputs/01a_local_specs/design/auth.md",
+  "source_path": "/Users/you/speca/internal_specs/design/auth.md",
+  "sha256": "3f9a…",
+  "size_bytes": 18234
+}
+```
+
+- `sha256` を見れば、どの版の設計書で監査したかがわかります。
+- `outputs/01a_local_specs/` には、実際に処理した内容そのものが残ります。
+- 01a の実行時にも、一覧がターミナルに表示されます。
+
+### 設計書を更新したとき
+01a は毎回フォルダを読み直し、内容が変わったファイルがあれば警告を出します。ただし 01b は処理済みの設計書を飛ばすため、**更新内容を反映するには `--force` を付けて再実行**してください。
+
+```bash
+bash scripts/run_kokeshi.sh --workers 4 --force
+```
+
+> **社内情報の取り扱い**：設計書の内容は LLM の提供元（01b は Anthropic、01e 以降を codex にするなら OpenAI も）に送られます。社内規程で許可されているか、事前に確認してください。また、`outputs/` 以下（特に 01b の図や 03 / 04 の結果）にも設計書から派生した内容が含まれます。公開リポジトリには push しないでください。
+
 ## 5. 実行する
 
 ```bash

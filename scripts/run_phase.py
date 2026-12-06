@@ -532,6 +532,39 @@ async def run_phase(
         return False
 
     # Set default environment variables for 01a if not set
+    if phase_id == "01a" and os.environ.get("SPECA_LOCAL_SPEC_DIR", "").strip():
+        # Local mode: enumerate a directory of Markdown docs (no LLM, no
+        # crawl). Always regenerated so the recorded hashes reflect what 01b
+        # will actually read in this run.
+        from orchestrator.local_specs import build_from_env
+
+        try:
+            state_path, specs, changed = build_from_env(get_output_root())
+        except (FileNotFoundError, ValueError) as exc:
+            print(f"ERROR: 01a local mode: {exc}", file=sys.stderr)
+            emitter.emit(
+                "phase-failed", phase=phase_id, reason=str(exc),
+                duration_s=round(time.time() - start_time, 2),
+            )
+            return False
+        print(f"  01a (local): {len(specs)} documents from "
+              f"{os.environ['SPECA_LOCAL_SPEC_DIR']} -> {state_path}")
+        for s in specs:
+            print(f"    - {s['url']}  sha256:{s['sha256'][:12]}  {s['title']}")
+        if changed and not force:
+            print(
+                "  WARNING: these documents changed since the last run; 01b resume "
+                "keys on url and will NOT re-extract them. Re-run 01b onward with "
+                "--force to pick up the new content:\n    "
+                + "\n    ".join(changed),
+                file=sys.stderr,
+            )
+        emitter.emit(
+            "phase-completed", phase=phase_id,
+            duration_s=round(time.time() - start_time, 2), total_results=len(specs),
+        )
+        return True
+
     if phase_id == "01a":
         # Resume short-circuit: if STATE.json already exists and --force was
         # not requested, skip 01a entirely. The orchestrator's per-item resume
