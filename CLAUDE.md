@@ -68,6 +68,7 @@ Manual (not orchestrated): `05_poc` PoC Generation (`prompts/05_poc.md`), `06` B
 Skills live in `.claude/skills/<name>/SKILL.md`. Each has YAML frontmatter (`name`, `description`, `allowed-tools`, `context: fork`). Currently active skills:
 - `spec-discovery` — Phase 01a
 - `subgraph-extractor` — Phase 01b
+- `audit-target-setup` — interactive (no fork; mirrored in `.agents/skills/`): repo URL → `<OUT>/TARGET_INFO.json` (ref pinned to SHA by `scripts/target_setup.py inspect --write`) + `<OUT>/BUG_BOUNTY_SCOPE.json` (drafted from design docs + `analysis.components`, user-confirmed, validated by `target_setup.py check-scope`). Trust assumptions are kept minimal because Phase 04 Gate 2 disputes findings that depend on them.
 - `internal-spec-fetch` — interactive (no fork; mirrored byte-identical at `.agents/skills/internal-spec-fetch/SKILL.md` for Codex, enforced by a test), run by the user before 01a local mode: given a root directory in an internal document source, recursively fetches every Markdown document via MCP into `internal_specs/` (structure and bytes preserved) and writes `_FETCH_MANIFEST.json` provenance
 
 Phases 01e, 02c, 03, and 04 use **inlined prompts** (no skill fork) — all analysis logic is embedded directly in the worker prompt to reduce context fork overhead.

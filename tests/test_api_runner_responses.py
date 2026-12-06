@@ -277,12 +277,13 @@ def test_api_prompt_path_config():
     assert get_phase_config("03").api_prompt_path is None
 
 
-def test_internal_spec_fetch_skill_mirrors_identical():
+@pytest.mark.parametrize("skill", ["internal-spec-fetch", "audit-target-setup"])
+def test_skill_mirrors_identical(skill):
     from pathlib import Path
 
     repo = Path(__file__).resolve().parent.parent
-    codex = repo / ".agents/skills/internal-spec-fetch/SKILL.md"
-    claude = repo / ".claude/skills/internal-spec-fetch/SKILL.md"
+    codex = repo / f".agents/skills/{skill}/SKILL.md"
+    claude = repo / f".claude/skills/{skill}/SKILL.md"
     assert codex.read_bytes() == claude.read_bytes()
     head = codex.read_text(encoding="utf-8").split("---")[1]
-    assert "name: internal-spec-fetch" in head and "description:" in head
+    assert f"name: {skill}" in head and "description:" in head
