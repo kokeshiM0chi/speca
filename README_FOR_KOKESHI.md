@@ -20,6 +20,145 @@
 
 ---
 
+## クイックスタート：`~/.codex/config.toml` に MCP を設定済みの場合
+
+会社のパソコンなど、社内システムの MCP サーバーがすでに `~/.codex/config.toml` に設定されている場合の、最初から監査結果が出るまでの手順です。各手順の詳細は、後ろの節 1〜11 にあります。
+
+> **ポイント**：`~/.codex/config.toml` の中身（`command`、`args`、`timeout` など）を SPECA にコピーしたり、`.env` に書いたりする必要はありません。SPECA で使うのは `[mcp_servers.<名前>]` の **`<名前>`** だけです。
+
+### Q1. リポジトリと依存を用意する（初回のみ）
+
+```bash
+git clone git@github.com:kokeshiM0chi/speca.git
+cd speca
+git checkout kokeshi-for-ly
+uv sync --extra graph-02c
+brew install ripgrep            # macOS の場合
+```
+
+### Q2. 使う MCP サーバーの「名前」を確認する
+
+設定済みの MCP サーバーの一覧を表示します。
+
+```bash
+codex mcp list
+```
+
+`~/.codex/config.toml` を直接見る場合は、`[mcp_servers.` で始まる行が各サーバーの名前です。
+
+```bash
+grep -n '^\[mcp_servers\.' ~/.codex/config.toml
+```
+
+```text
+12:[mcp_servers.confluence]          ← 名前は confluence
+20:[mcp_servers.confluence.env]      ← これは confluence の環境変数の表（名前ではない）
+25:[mcp_servers.fileserver]          ← 名前は fileserver
+```
+
+設計書があるシステムのサーバーの名前を控えておきます（以下の例では `confluence`）。
+
+### Q3. その MCP が Codex から使えるか確認する
+
+このリポジトリのフォルダで Codex を起動します。
+
+```bash
+cd speca
+codex
+```
+
+Codex の中で、次の2つを確認します。
+
+1. `/mcp` と入力し、控えた名前のサーバーにエラーが出ていないこと（ツールの一覧が表示されること）。
+2. 設計書のルートを1階層だけ一覧にできること。Codex に次のように頼みます。
+
+   ```text
+   confluence の MCP で <ルートディレクトリ> の直下を一覧にして。中身は取得しないで。
+   ```
+
+   一覧が返ってくれば準備完了です。エラーになる場合は、下の「Q3 でうまくいかないとき」を見てください。
+
+確認が終わったら、Codex はいったん終了して構いません（`/exit` または Ctrl+C）。
+
+#### Q3 でうまくいかないとき
+
+| 症状 | 対処 |
+|---|---|
+| `/mcp` にサーバーが出てこない | `~/.codex/config.toml` の TOML の書き間違い（`mcp_servers` のつづり、引用符の閉じ忘れ）を確認し、Codex を起動し直す |
+| 起動のタイムアウトになる | そのサーバーの表 `[mcp_servers.<名前>]` の中に `startup_timeout_sec = 60` を追加する |
+| 一覧の取得がタイムアウトになる | 同じ表の中に `tool_timeout_sec = 180` を追加する |
+| 認証エラーになる | OAuth なら `codex mcp login <名前>`。トークンを環境変数で渡している（`env_vars` や `bearer_token_env_var`）なら、その環境変数が設定されたシェルから `codex` を起動しているか確認する |
+
+### Q4. 監査対象の設定ファイルを作る
+
+`outputs/TARGET_INFO.json`（監査するリポジトリとコミット）と `outputs/BUG_BOUNTY_SCOPE.json`（監査の範囲と重大度）を作ります。書き方は [4. 監査対象の設定ファイルを用意する](#4-監査対象の設定ファイルを用意する) の例を参照してください。
+
+### Q5. `.env` を作る
+
+```bash
+cp .env.example .env
+```
+
+`.env` を開き、`OPENAI_API_KEY=` に API キー（`sk-...`）を記入します。ほかの項目はテンプレートのままで動きます。MCP に関する項目はありません。
+
+```bash
+uv run python3 scripts/run_phase.py --list-runtimes   # [OK] codex と表示されれば OK
+```
+
+### Q6. 設計書を取得する
+
+もう一度 Codex を起動し、Q2 で控えた名前を `server=` に指定してスキルを実行します。
+
+```bash
+codex
+```
+
+```text
+$internal-spec-fetch <ルートディレクトリ> server=confluence
+```
+
+スキルは次のように進みます。
+
+1. ルート以下を再帰的にたどり、**Markdown の件数とツリーの先頭を表示**します → 内容を見て「続けて」と答えます（対象が違えば、ここでやめてルートを指定し直す）。
+2. すべての Markdown を `internal_specs/` に、ディレクトリ構成を保ったまま保存します。
+3. `internal_specs/_FETCH_MANIFEST.json` に取得元と版を記録します。
+4. 前回取得したのに今回は無かったファイルがあれば一覧が出ます → 削除するかどうか答えます（初回は出ません）。
+5. 件数のまとめと、次に実行するコマンドが表示されます。
+
+取得結果を確認します（Codex を終了してから、またはもう1つのターミナルで）。
+
+```bash
+find internal_specs -name '*.md' | sort | head -20
+cat internal_specs/_FETCH_MANIFEST.json | head -40
+```
+
+議事録など監査に不要なものが混ざっていれば、`.env` に除外の設定を追加します（例：`SPECA_LOCAL_SPEC_EXCLUDE=minutes/**,archive/**`）。
+
+### Q7. 監査を実行する
+
+```bash
+bash scripts/run_kokeshi.sh --workers 4
+```
+
+最初に表示される `01a (local): N documents from internal_specs` の一覧で、意図した設計書がそろっているか確認します。その後 01b〜04 が自動で進みます（すべて OpenAI API の gpt-6.1-sol で実行され、MCP は使いません）。
+
+### Q8. 結果を見る
+
+最終結果は `outputs/04_PARTIAL_*.json` です。`CONFIRMED_VULNERABILITY` / `CONFIRMED_POTENTIAL` が要確認の脆弱性です。見方と、元の設計書までたどる方法は [8. 結果を見る](#8-結果を見る) にあります。
+
+### 2回目以降（設計書が更新されたとき）
+
+```bash
+codex                                                          # Codex で
+$internal-spec-fetch <ルートディレクトリ> server=confluence      # 取り直し（更新・削除が一覧で表示される）
+```
+
+```bash
+bash scripts/run_kokeshi.sh --workers 4 --force                # --force を付けて監査し直す
+```
+
+---
+
 ## 1. 必要なもの
 
 | ツール | 用途 | 確認コマンド |
@@ -57,7 +196,7 @@ tool_timeout_sec = ...     ┘
 ```
 
 ### 3-1. すでに `~/.codex/config.toml` に設定がある場合（会社のパソコンなど）
-追加の作業はありません。次の2点だけ確認します。
+追加の作業はありません。通しの手順は冒頭の [クイックスタート](#クイックスタートcodexconfigtoml-に-mcp-を設定済みの場合) にあります。要点は次の2点です。
 
 ```bash
 codex mcp list        # 設計書のあるシステムの MCP が表示され、使える状態か
