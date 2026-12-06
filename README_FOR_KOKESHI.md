@@ -114,15 +114,22 @@ SPEC_URLS=https://ethereum.github.io/execution-specs/src/,https://geth.ethereum.
 
 Web 上の仕様書を集める代わりに、**フォルダに置いた Markdown の設計書** を入力にできます。
 
-### ① 設計書を Markdown でフォルダに保存する
-Confluence、Notion、Google Drive などの MCP を使い、設計書を Markdown としてフォルダにまとめます。たとえば Claude Code で次のように頼めます。
+### ① 設計書を MCP で取得してフォルダに配置する（スキル `/internal-spec-fetch`）
+設計書がある社内システム（Confluence、Notion、Google Drive、ファイルサーバなど）の MCP サーバーを Claude Code に接続しておき、このリポジトリで Claude Code を開いて、**ルートディレクトリを指定して**スキルを実行します。
 
 ```text
-Confluence の「決済基盤」スペースにある設計書と要件定義書を、
-ページごとに Markdown で ./internal_specs/ 以下に保存して
+/internal-spec-fetch <ルートディレクトリのパス・ID・URL>
 ```
 
-サブフォルダに分けても構いません（例：`internal_specs/design/…`、`internal_specs/requirements/…`）。`internal_specs/` は `.gitignore` 済みです。
+スキルは次の処理を行います。
+
+1. MCP を使い、ルートディレクトリ以下を**再帰的に**たどって Markdown の文書を一覧にする（件数とツリーを表示して確認を求める）
+2. すべての Markdown を取得し、**ディレクトリ構成を保ったまま、内容を一切変えずに** `internal_specs/` 以下に配置する（Markdown 以外の画像や PDF は取得しない）
+3. 出どころ（取得元のパス・URL・版・SHA-256）を `internal_specs/_FETCH_MANIFEST.json` に記録する。前回からの新規・更新・変更なしも判定する
+4. 取得元から消えたのにローカルに残っているファイルがあれば一覧にし、削除するかどうかを確認する
+5. `.env` に `SPECA_LOCAL_SPEC_DIR` が無ければ追記し、次に実行するコマンドを案内する
+
+`internal_specs/` は `.gitignore` 済みです。手作業でフォルダに Markdown を置いても同じように使えます。
 
 ### ② `.env` でフォルダを指定する
 
