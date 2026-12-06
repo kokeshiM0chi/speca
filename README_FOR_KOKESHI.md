@@ -134,7 +134,48 @@ cat internal_specs/_FETCH_MANIFEST.json | head -40
 
 議事録など監査に不要なものが混ざっていれば、`.env` に除外の設定を追加します（例：`SPECA_LOCAL_SPEC_EXCLUDE=minutes/**,archive/**`）。
 
-### Q7. 監査を実行する
+### Q7. まず2件ほどで試す（おすすめ）
+
+いきなり全件で実行せず、**設計書2件ほどで一度最後まで通して**、設定と結果を確認します。件数を絞る方法は次のどちらかです。
+
+**方法A：取得の段階で絞る（おすすめ）**
+Q6 で、設計書が2件ほどしか入っていないサブフォルダ（または子ページの少ないページ）をルートに指定します。スキルは保存の前に件数を表示するので、多すぎればそこでやめて、狭いルートを指定し直します。
+
+```text
+$internal-spec-fetch <小さいサブフォルダ> server=confluence
+```
+
+**方法B：取得は全部して、監査に使うファイルだけ絞る**
+`.env` に、試したいファイルを `internal_specs/` からの相対パスで指定します。
+
+```bash
+SPECA_LOCAL_SPEC_INCLUDE=design/auth.md,requirements/login.md
+```
+
+実行します。
+
+```bash
+bash scripts/run_kokeshi.sh --workers 1
+```
+
+試したあとに確認すること：
+
+| 確認するもの | 見る場所 | 問題が無い状態 |
+|---|---|---|
+| 設計書が2件読み込まれたか | 01a の表示 | `2 documents` と、意図した2件の名前 |
+| API エラーが無いか | `grep -l api_error outputs/logs/*` | 何も表示されない |
+| モデルの設定 | `outputs/01b_RUN_MANIFEST.json` など | `"model": "gpt-6.1-sol"`、`"reasoning_effort": "medium"` |
+| 図の抜き出しが妥当か | `outputs/graphs/batch_*/` の `.mmd` | 設計書の処理の流れや条件が状態遷移になっている |
+| プロパティが生成されたか | `outputs/01e_PARTIAL_*.json` | `properties` が空でない |
+| 最後まで完了したか | 最終行の表示 | `Done. Results: outputs/04_PARTIAL_*.json` |
+| おおよその費用 | 各バッチの `+$…, total=$…` | 全件に広げたときの見積もりに使う（実際は表示の約 2/3） |
+
+問題が無ければ全件に広げます。方法A なら広いルートでスキルを実行し直し、方法B なら `.env` の `SPECA_LOCAL_SPEC_INCLUDE` の行を消してから、Q8 に進みます。
+
+- 試した結果に問題が無ければ、そのまま Q8 のコマンドで実行します。試した2件の結果は再利用され、残りの設計書だけが追加で処理されます。
+- 試したあと設定（モデル、推論の深さ、`BUG_BOUNTY_SCOPE.json` など）を変えた場合は、`--force` を付けて最初からやり直します。
+
+### Q8. 監査を実行する（全件）
 
 ```bash
 bash scripts/run_kokeshi.sh --workers 4
@@ -142,7 +183,7 @@ bash scripts/run_kokeshi.sh --workers 4
 
 最初に表示される `01a (local): N documents from internal_specs` の一覧で、意図した設計書がそろっているか確認します。その後 01b〜04 が自動で進みます（すべて OpenAI API の gpt-6.1-sol で実行され、MCP は使いません）。
 
-### Q8. 結果を見る
+### Q9. 結果を見る
 
 最終結果は `outputs/04_PARTIAL_*.json` です。`CONFIRMED_VULNERABILITY` / `CONFIRMED_POTENTIAL` が要確認の脆弱性です。見方と、元の設計書までたどる方法は [8. 結果を見る](#8-結果を見る) にあります。
 
