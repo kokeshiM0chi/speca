@@ -53,7 +53,8 @@ cp .env.example .env
 ```bash
 ORCHESTRATOR_RUNNER=codex
 OPENAI_API_KEY=sk-...
-OPENAI_MODEL=gpt-4o
+OPENAI_MODEL=gpt-6.1-sol
+SPECA_API_REASONING_EFFORT=medium
 SPECA_02C_RESOLUTION=graph
 SPECA_TARGET_WORKSPACE=target_workspace
 
@@ -221,7 +222,8 @@ ORCHESTRATOR_RUNNER=codex
 
 # codex の場合
 OPENAI_API_KEY=sk-...
-OPENAI_MODEL=gpt-4o
+OPENAI_MODEL=gpt-6.1-sol
+SPECA_API_REASONING_EFFORT=medium   # gpt-6.1-sol は low / medium / high / xhigh / max（none は不可）
 
 # 02c を LLM / MCP なしで解決する（claude 以外では必須）
 SPECA_02C_RESOLUTION=graph
@@ -233,6 +235,11 @@ SPEC_URLS=https://ethereum.github.io/execution-specs/src/,https://geth.ethereum.
 ```
 
 その他の項目（gemini / ollama のキー、トークン数やターン数の上限など）は `.env.example` のコメントを見てください。
+
+> **GPT-6.1 Sol などの新しいモデルについて**：GPT-6.x は Chat Completions API ではツールを使えないため、codex ランタイムは既定で **Responses API**（`/responses`）を使います。設定は不要です。
+> - 1回の応答の上限 `SPECA_API_MAX_TOKENS`（既定 32768）には推論トークンも含まれます。ログに `response incomplete (max_output_tokens)` が出たら値を上げてください。
+> - 既定では OpenAI 側に会話を保存しません（`store=false`。毎ターン会話全体を送り直す）。保存してよい場合は `OPENAI_RESPONSES_STORE=1` にすると、送信量が減ります。
+> - 古いモデルや Chat Completions 互換のプロキシを使う場合は `OPENAI_API_MODE=chat` にします。
 
 > `.env` は `.gitignore` 済みです。API キーを書いたファイルは **コミットしない** でください。
 

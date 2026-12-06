@@ -68,8 +68,13 @@ codex CLI のインストールは **不要**。`OPENAI_API_KEY` だけで `http
 | 環境変数 | 既定値 | 用途 |
 |---|---|---|
 | `OPENAI_API_KEY` | (必須) | API 認証 |
-| `OPENAI_MODEL` | `gpt-4o` | モデル指定 |
+| `OPENAI_MODEL` | `gpt-4o` | モデル指定 (例: `gpt-6.1-sol`) |
 | `OPENAI_BASE_URL` | `https://api.openai.com/v1` | エンドポイント上書き (Azure OpenAI 等) |
+| `OPENAI_API_MODE` | `responses` | `responses` = Responses API (`/responses`)。GPT-6.x はツール呼び出しに必須。`chat` = Chat Completions (`/chat/completions`) |
+| `OPENAI_RESPONSES_STORE` | `0` | `1` で OpenAI 側に会話を保存し `previous_response_id` で連結。`0` は保存せず毎ターン全文を再送 (推論は `encrypted_content` で引き継ぐ) |
+| `SPECA_API_REASONING_EFFORT` | (モデル既定) | Responses では `reasoning.effort`、chat では `reasoning_effort` として送信。`gpt-6.1-sol` は `low`〜`max` (`none` 不可) |
+| `SPECA_API_MAX_TOKENS` | `32768` | Responses では `max_output_tokens` (推論トークンを含む) |
+| `SPECA_API_TURN_TIMEOUT` | `300` | 1 回の API 呼び出しのタイムアウト秒 |
 
 ### Gemini (Google)
 
@@ -185,7 +190,8 @@ Loaded env file /path/to/speca/.env: ORCHESTRATOR_RUNNER, OPENAI_API_KEY, OPENAI
 ```bash
 ORCHESTRATOR_RUNNER=codex
 OPENAI_API_KEY=sk-...          # API 用キー（ChatGPT プランの codex login は audit では使われない）
-OPENAI_MODEL=gpt-4o
+OPENAI_MODEL=gpt-6.1-sol
+SPECA_API_REASONING_EFFORT=medium
 
 # codex など claude 以外の runtime は tree-sitter MCP を使えないため、
 # 02c は LLM/MCP 不要の graph モードで回す

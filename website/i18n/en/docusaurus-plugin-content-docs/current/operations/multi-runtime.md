@@ -86,8 +86,13 @@ loop unchanged.
 | Env var | Default | Purpose |
 |---|---|---|
 | `OPENAI_API_KEY` | (required) | API authentication |
-| `OPENAI_MODEL` | `gpt-4o` | Model id |
+| `OPENAI_MODEL` | `gpt-4o` | Model id (e.g. `gpt-6.1-sol`) |
 | `OPENAI_BASE_URL` | `https://api.openai.com/v1` | Endpoint override (Azure OpenAI etc.) |
+| `OPENAI_API_MODE` | `responses` | `responses` = Responses API (`/responses`), required for GPT-6.x tool calling. `chat` = Chat Completions (`/chat/completions`) |
+| `OPENAI_RESPONSES_STORE` | `0` | `1` stores the conversation on OpenAI and chains `previous_response_id`. `0` stores nothing and resends the full input each turn (reasoning carried via `encrypted_content`) |
+| `SPECA_API_REASONING_EFFORT` | (model default) | Sent as `reasoning.effort` (Responses) or `reasoning_effort` (chat). `gpt-6.1-sol` accepts `low`..`max` (not `none`) |
+| `SPECA_API_MAX_TOKENS` | `32768` | `max_output_tokens` on Responses (includes reasoning tokens) |
+| `SPECA_API_TURN_TIMEOUT` | `300` | Per-API-call timeout in seconds |
 
 ### Gemini (Google)
 
@@ -231,7 +236,8 @@ Loaded env file /path/to/speca/.env: ORCHESTRATOR_RUNNER, OPENAI_API_KEY, OPENAI
 ```bash
 ORCHESTRATOR_RUNNER=codex
 OPENAI_API_KEY=sk-...          # API key (a ChatGPT-plan `codex login` is not used by the audit pipeline)
-OPENAI_MODEL=gpt-4o
+OPENAI_MODEL=gpt-6.1-sol
+SPECA_API_REASONING_EFFORT=medium
 
 # Non-Claude runtimes cannot use the tree-sitter MCP, so run 02c in
 # graph mode (no LLM / no MCP needed)

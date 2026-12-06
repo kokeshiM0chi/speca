@@ -213,8 +213,10 @@ def _probe_codex() -> RuntimeAvailability:
     has_key = bool(os.environ.get("OPENAI_API_KEY"))
     codex_cli = _which("codex")
     notes_list = [
-        "Routes through CodexAPIRunner -> https://api.openai.com/v1 (OpenAI Chat API).",
+        "Routes through CodexAPIRunner -> https://api.openai.com/v1 "
+        f"(OPENAI_API_MODE: {os.environ.get('OPENAI_API_MODE', 'responses') or 'responses'}).",
         f"OPENAI_MODEL: {os.environ.get('OPENAI_MODEL', 'gpt-4o')}",
+        f"SPECA_API_REASONING_EFFORT: {os.environ.get('SPECA_API_REASONING_EFFORT', '') or '(model default)'}",
         "OPENAI_API_KEY is set." if has_key else "Set OPENAI_API_KEY to authenticate.",
     ]
     if codex_cli is not None:
@@ -405,7 +407,7 @@ REGISTRY: dict[str, RuntimeDescriptor] = {
     ),
     "codex": RuntimeDescriptor(
         runtime_id="codex",
-        summary="OpenAI Chat API (codex CLI authenticates against this). Tool-calling enabled.",
+        summary="OpenAI API — Responses API by default (GPT-6.x tool calling); OPENAI_API_MODE=chat for Chat Completions.",
         probe=_probe_codex,
         implemented=True,
     ),

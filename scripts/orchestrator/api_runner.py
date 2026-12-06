@@ -279,6 +279,22 @@ def _execute_write(params: dict[str, Any]) -> str:
         return f"Error writing file: {e}"
 
 
+# Same tools in the OpenAI Responses API shape: flat (no nested "function"
+# key). ``strict`` is pinned to False because the Responses API defaults it
+# to True, which would reject our schemas (optional params such as
+# Read.offset / Read.limit are not listed in "required").
+RESPONSES_TOOL_DEFINITIONS: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "name": t["function"]["name"],
+        "description": t["function"]["description"],
+        "parameters": t["function"]["parameters"],
+        "strict": False,
+    }
+    for t in TOOL_DEFINITIONS
+]
+
+
 TOOL_EXECUTORS: dict[str, Any] = {
     "Read": _execute_read,
     "Grep": _execute_grep,
@@ -341,6 +357,20 @@ class APIRunner:
     SUPPORTS_PROMPT_CACHE: bool = True
     PROMPT_CACHE_ENV: str = "SPECA_PROMPT_CACHE"
 
+    # ---- Wire protocol ----
+    # "chat"      -> POST /chat/completions (OpenAI-compatible, all runtimes)
+    # "responses" -> POST /responses (OpenAI Responses API). Required for
+    #               GPT-6.x reasoning models, which only support tool
+    #               calling through the Responses API.
+    # Subclasses may expose an env var (API_MODE_ENV) to switch.
+    DEFAULT_API_MODE: str = "chat"
+    API_MODE_ENV: str | None = None
+    # Per-runtime defaults for SPECA_API_MAX_TOKENS / SPECA_API_TURN_TIMEOUT.
+    DEFAULT_MAX_TOKENS: int = 16384
+    DEFAULT_TURN_TIMEOUT: float = 150.0
+    # Test hook: an httpx transport injected into the AsyncClient.
+    _http_transport: Any = None
+
     def __init__(
         self,
         config: PhaseConfig,
@@ -390,10 +420,19 @@ class APIRunner:
         self.max_turns = (int(_mt) if _mt.isdigit() and int(_mt) > 0
                           else (config.max_turns_per_batch or 50))
         _tok = _os.environ.get("SPECA_API_MAX_TOKENS", "").strip()
-        self.max_tokens = int(_tok) if _tok.isdigit() and int(_tok) > 0 else 16384
+        self.max_tokens = int(_tok) if _tok.isdigit() and int(_tok) > 0 else self.DEFAULT_MAX_TOKENS
         self.reasoning_effort = _os.environ.get("SPECA_API_REASONING_EFFORT", "").strip().lower() or None
         _tt = _os.environ.get("SPECA_API_TURN_TIMEOUT", "").strip()
-        self.turn_timeout = float(_tt) if _tt.replace(".", "", 1).isdigit() and float(_tt) > 0 else 150.0
+        self.turn_timeout = float(_tt) if _tt.replace(".", "", 1).isdigit() and float(_tt) > 0 else self.DEFAULT_TURN_TIMEOUT
+        self.api_mode = self._resolve_api_mode()
+        if self.api_mode == "responses":
+            # cache_control blocks are Chat/Anthropic-shaped; OpenAI caches
+            # stable prefixes automatically on /responses.
+            self.prompt_cache_enabled = False
+        # Responses API only: store=True keeps conversation state server-side
+        # (previous_response_id chaining; OpenAI retains it). Default False:
+        # stateless, full input resent each turn, nothing retained.
+        self.responses_store = _os.environ.get("OPENAI_RESPONSES_STORE", "").strip().lower() in ("1", "true", "on", "yes")
 
     def _run_provenance(self) -> dict:
         """Model/provider/effort provenance for the run — recorded in the stream
@@ -402,6 +441,7 @@ class APIRunner:
         import os as _os
         return {
             "runtime": _os.environ.get("ORCHESTRATOR_RUNNER", "api"),
+            "api_mode": getattr(self, "api_mode", "chat"),
             "provider": getattr(self, "base_url", None),
             "model": self.model,
             "reasoning_effort": self.reasoning_effort or "default",
@@ -535,6 +575,12 @@ class APIRunner:
         messages: list[dict[str, Any]] = [
             {"role": "user", "content": prompt_content},
         ]
+        # Responses API conversation state (unused in chat mode).
+        resp_state: dict[str, Any] = {
+            "input": [{"role": "user", "content": prompt_content}],
+            "pending": [{"role": "user", "content": prompt_content}],
+            "previous_id": None,
+        }
 
         async with httpx.AsyncClient(
             base_url=self.base_url,
@@ -542,24 +588,30 @@ class APIRunner:
                 "Authorization": f"Bearer {self.api_key}",
                 "Content-Type": "application/json",
             },
-            timeout=httpx.Timeout(300.0, connect=30.0),
+            timeout=httpx.Timeout(max(300.0, self.turn_timeout), connect=30.0),
+            transport=self._http_transport,
         ) as client:
             for turn in range(self.max_turns):
                 num_turns += 1
 
-                # Multi-turn caching: move the conversation breakpoint to
-                # the newest message before every request (no-op when
-                # caching is off).
-                self._update_conversation_breakpoint(messages)
+                if self.api_mode == "responses":
+                    endpoint = "/responses"
+                    request_body = self._build_responses_body(resp_state)
+                else:
+                    # Multi-turn caching: move the conversation breakpoint to
+                    # the newest message before every request (no-op when
+                    # caching is off).
+                    self._update_conversation_breakpoint(messages)
 
-                request_body: dict[str, Any] = {
-                    "model": self.model,
-                    "messages": messages,
-                    "tools": TOOL_DEFINITIONS,
-                    "max_tokens": self.max_tokens,
-                }
-                if self.reasoning_effort:
-                    request_body["reasoning_effort"] = self.reasoning_effort
+                    endpoint = "/chat/completions"
+                    request_body = {
+                        "model": self.model,
+                        "messages": messages,
+                        "tools": TOOL_DEFINITIONS,
+                        "max_tokens": self.max_tokens,
+                    }
+                    if self.reasoning_effort:
+                        request_body["reasoning_effort"] = self.reasoning_effort
 
                 log_entries.append({
                     "type": "api_request",
@@ -576,7 +628,7 @@ class APIRunner:
 
                 try:
                     response = await asyncio.wait_for(
-                        client.post("/chat/completions", json=request_body),
+                        client.post(endpoint, json=request_body),
                         timeout=self.turn_timeout,
                     )
                     response.raise_for_status()
@@ -609,6 +661,17 @@ class APIRunner:
                     raise
 
                 data = response.json()
+
+                if self.api_mode == "responses":
+                    in_tok, out_tok, keep_going = self._handle_responses_turn(
+                        data, turn, resp_state, messages, log_entries, result_path,
+                    )
+                    total_input_tokens += in_tok
+                    total_output_tokens += out_tok
+                    if keep_going:
+                        continue
+                    break
+
                 usage = data.get("usage", {})
                 total_input_tokens += usage.get("prompt_tokens", 0)
                 total_output_tokens += usage.get("completion_tokens", 0)
@@ -753,6 +816,155 @@ class APIRunner:
             return None
 
         return results
+
+    # ------------------------------------------------------------------
+    # OpenAI Responses API (api_mode == "responses")
+    # ------------------------------------------------------------------
+
+    def _resolve_api_mode(self) -> str:
+        raw = (os.environ.get(self.API_MODE_ENV, "") if self.API_MODE_ENV else "").strip().lower()
+        mode = raw or self.DEFAULT_API_MODE
+        if mode not in ("chat", "responses"):
+            print(
+                f"[{self.RUNTIME_LABEL}] WARNING: {self.API_MODE_ENV}={raw!r} is not "
+                f"'chat' or 'responses'; using {self.DEFAULT_API_MODE!r}.",
+                file=sys.stderr,
+            )
+            mode = self.DEFAULT_API_MODE
+        return mode
+
+    def _build_responses_body(self, state: dict[str, Any]) -> dict[str, Any]:
+        """Request body for POST /responses.
+
+        Stateless (default, store=False): the full conversation is resent
+        every turn. Reasoning items are carried forward with their
+        encrypted_content so the model keeps its chain of thought across
+        tool calls without OpenAI retaining anything.
+        Stateful (OPENAI_RESPONSES_STORE=1): only the new items are sent,
+        chained with previous_response_id.
+        """
+        body: dict[str, Any] = {
+            "model": self.model,
+            "tools": RESPONSES_TOOL_DEFINITIONS,
+            "max_output_tokens": self.max_tokens,
+            "store": self.responses_store,
+        }
+        if self.reasoning_effort:
+            body["reasoning"] = {"effort": self.reasoning_effort}
+        if self.responses_store:
+            body["input"] = state["pending"]
+            if state["previous_id"]:
+                body["previous_response_id"] = state["previous_id"]
+        else:
+            body["input"] = state["input"]
+            if self.reasoning_effort:
+                body["include"] = ["reasoning.encrypted_content"]
+        return body
+
+    def _handle_responses_turn(
+        self,
+        data: dict[str, Any],
+        turn: int,
+        state: dict[str, Any],
+        messages: list[dict[str, Any]],
+        log_entries: list[dict[str, Any]],
+        result_path: Path,
+    ) -> tuple[int, int, bool]:
+        """Process one /responses reply. Returns (in_tokens, out_tokens, keep_going)."""
+        usage = data.get("usage") or {}
+        in_tok = int(usage.get("input_tokens") or 0)
+        out_tok = int(usage.get("output_tokens") or 0)
+        status = data.get("status")
+        incomplete = data.get("incomplete_details") or {}
+
+        entry: dict[str, Any] = {
+            "type": "api_response",
+            "turn": turn,
+            "usage": usage,
+            "finish_reason": status if status != "incomplete"
+            else f"incomplete:{incomplete.get('reason', '')}",
+        }
+        details = usage.get("input_tokens_details")
+        if isinstance(details, dict) and isinstance(details.get("cached_tokens"), int):
+            entry["prompt_cache_usage"] = {"cached_tokens": details["cached_tokens"]}
+        log_entries.append(entry)
+
+        output = [it for it in (data.get("output") or []) if isinstance(it, dict)]
+        calls = [it for it in output if it.get("type") == "function_call"]
+        text_parts: list[str] = []
+        for it in output:
+            if it.get("type") == "message":
+                for part in it.get("content") or []:
+                    if isinstance(part, dict) and part.get("type") == "output_text":
+                        text_parts.append(part.get("text", ""))
+        text = "".join(text_parts)
+        if text:
+            # Chat-shaped transcript so _extract_results_from_response works.
+            messages.append({"role": "assistant", "content": text})
+
+        # Carry the model's output forward (stateless mode). Reasoning items
+        # are only valid input when they carry encrypted_content.
+        if not self.responses_store:
+            for it in output:
+                if it.get("type") == "reasoning" and not it.get("encrypted_content"):
+                    continue
+                state["input"].append(it)
+        state["previous_id"] = data.get("id")
+        state["pending"] = []
+
+        if calls:
+            for call in calls:
+                tool_name = call.get("name", "")
+                try:
+                    tool_args = json.loads(call.get("arguments") or "{}")
+                except json.JSONDecodeError:
+                    tool_args = {}
+                if not isinstance(tool_args, dict):
+                    tool_args = {}
+                log_entries.append({
+                    "type": "tool_use",
+                    "turn": turn,
+                    "tool": tool_name,
+                    "args_summary": {
+                        k: (v[:100] if isinstance(v, str) and len(v) > 100 else v)
+                        for k, v in tool_args.items()
+                    },
+                })
+                executor = TOOL_EXECUTORS.get(tool_name)
+                if executor:
+                    try:
+                        tool_result = executor(tool_args)
+                    except Exception as e:
+                        tool_result = f"Error executing {tool_name}: {e}"
+                else:
+                    tool_result = f"Error: Unknown tool '{tool_name}'"
+                if len(tool_result) > 80_000:
+                    tool_result = tool_result[:80_000] + "\n... (truncated)"
+                out_item = {
+                    "type": "function_call_output",
+                    "call_id": call.get("call_id", ""),
+                    "output": tool_result,
+                }
+                state["pending"].append(out_item)
+                if not self.responses_store:
+                    state["input"].append(out_item)
+            return in_tok, out_tok, True
+
+        if status == "incomplete":
+            reason = incomplete.get("reason", "unknown")
+            log_entries.append({"type": "api_error", "turn": turn, "status": 0,
+                                "error": f"response incomplete: {reason}"})
+            print(
+                f"[{self.RUNTIME_LABEL}] response incomplete ({reason}) at turn {turn}"
+                + ("; raise SPECA_API_MAX_TOKENS (reasoning tokens count toward it)"
+                   if reason == "max_output_tokens" else ""),
+                file=sys.stderr,
+            )
+        elif status == "failed":
+            log_entries.append({"type": "api_error", "turn": turn, "status": 0,
+                                "error": f"response failed: {data.get('error')}"})
+        # No tool calls: the model has finished (or cannot continue).
+        return in_tok, out_tok, False
 
     def _resolve_prompt_cache(self) -> bool:
         """Resolve whether prompt caching is active for this runner.
@@ -983,7 +1195,10 @@ class APIRunner:
 
 
 class CodexAPIRunner(APIRunner):
-    """OpenAI codex authenticates against the standard OpenAI Chat API.
+    """OpenAI runtime (the codex CLI authenticates against the same API).
+
+    Talks to the OpenAI Responses API by default (``OPENAI_API_MODE``,
+    ``responses`` | ``chat``); see the class attributes below.
 
     We accept ``OPENAI_API_KEY`` because it is the canonical name (and the
     one ``codex login --with-api-key`` writes into the env). Model defaults
@@ -997,6 +1212,15 @@ class CodexAPIRunner(APIRunner):
     API_KEY_ENV = "OPENAI_API_KEY"
     MODEL_ENV = "OPENAI_MODEL"
     RUNTIME_LABEL = "codex"
+    # GPT-6.x reasoning models (e.g. gpt-6.1-sol) only support tool calling
+    # via the Responses API, so it is the default. OPENAI_API_MODE=chat
+    # restores /chat/completions for older models / compatible proxies.
+    DEFAULT_API_MODE = "responses"
+    API_MODE_ENV = "OPENAI_API_MODE"
+    # Reasoning tokens count toward max_output_tokens, and a reasoning turn
+    # over a large audit context can take minutes.
+    DEFAULT_MAX_TOKENS = 32768
+    DEFAULT_TURN_TIMEOUT = 300.0
     # OpenAI validates request fields strictly (an unknown ``cache_control``
     # key inside a content part is rejected) and already auto-caches
     # >=1024-token prefixes at 50% off. The template/args split alone keeps
