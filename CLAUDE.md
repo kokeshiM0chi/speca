@@ -68,9 +68,13 @@ Manual (not orchestrated): `05_poc` PoC Generation (`prompts/05_poc.md`), `06` B
 Skills live in `.claude/skills/<name>/SKILL.md`. Each has YAML frontmatter (`name`, `description`, `allowed-tools`, `context: fork`). Currently active skills:
 - `spec-discovery` — Phase 01a
 - `subgraph-extractor` — Phase 01b
-- `internal-spec-fetch` — interactive (no fork), run by the user before 01a local mode: given a root directory in an internal document source, recursively fetches every Markdown document via MCP into `internal_specs/` (structure and bytes preserved) and writes `_FETCH_MANIFEST.json` provenance
+- `internal-spec-fetch` — interactive (no fork; mirrored byte-identical at `.agents/skills/internal-spec-fetch/SKILL.md` for Codex, enforced by a test), run by the user before 01a local mode: given a root directory in an internal document source, recursively fetches every Markdown document via MCP into `internal_specs/` (structure and bytes preserved) and writes `_FETCH_MANIFEST.json` provenance
 
 Phases 01e, 02c, 03, and 04 use **inlined prompts** (no skill fork) — all analysis logic is embedded directly in the worker prompt to reduce context fork overhead.
+
+### Codex-only operation (branch `kokeshi-for-ly`)
+
+With `ORCHESTRATOR_RUNNER=codex` and `SPECA_LOCAL_SPEC_DIR` set, every phase runs without Claude: 01a local mode uses no LLM, and 01b uses `PhaseConfig.api_prompt_path` (`prompts/01b_extract_worker_api.md`, inlined subgraph-extractor skill, Read/Write only). `APIRunner` honors `output_mode="directory"` (writes to `outputs/graphs/batch_w*b*_*`, parses the final-message JSON envelope). `scripts/run_kokeshi.sh` picks the phase/runtime split from `.env`. Codex reads `AGENTS.md`.
 
 ### Data Flow Convention
 

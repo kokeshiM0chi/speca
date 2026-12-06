@@ -304,3 +304,7 @@ outputs/20*Z-*/
 # Phase 01a local mode: internal design docs must never be committed
 outputs/01a_local_specs/
 internal_specs/
+
+# kokeshi-for-ly (company branch): pipeline outputs contain content derived
+# from internal design documents — never commit new ones.
+outputs/

@@ -1,144 +1,22 @@
-# README for kokeshi — `.env` で設定して一発実行する手順
+# README for kokeshi-for-ly — Codex で社内設計書を監査する手順
 
-[README.md](README.md) の Quick start と同じく **01a → 01b → 01e → 02c → 03 → 04** の全フェーズを実行します。違いは次の2点です。
-
-- 設定（使うモデル、API キー、対象リポジトリの場所など）を **`.env` ファイル1つ** にまとめる
-- **`bash scripts/run_kokeshi.sh` の1コマンド** で全フェーズを順番に実行する
+このブランチ（`kokeshi-for-ly`）は、**Codex と OpenAI API だけで動きます。Claude は不要です。**
+社内システムにある設計書・要件定義書（Markdown）を入力にして、[README.md](README.md) と同じ **01a → 01b → 01e → 02c → 03 → 04** の監査を行います。
 
 ```text
-01a 仕様収集 ─ 01b 仕様の図式化      ← 常に claude で実行（MCP とスキルが必要なため）
-01e プロパティ生成 ─ 02c コード対応づけ ─ 03 監査 ─ 04 誤検知フィルタ
-                                      ← .env の ORCHESTRATOR_RUNNER で実行（codex など）
+社内システム ──(MCP)──▶ Codex の $internal-spec-fetch ──▶ internal_specs/
+                                                          │  .env の SPECA_LOCAL_SPEC_DIR
+                                                          ▼
+                       bash scripts/run_kokeshi.sh ──▶ outputs/04_PARTIAL_*.json
+                       （01a〜04 をすべて OpenAI API の gpt-6.1-sol で実行）
 ```
 
-社内の設計書・要件定義書を使って監査する場合は、まず次の「通しの手順」を見てください。各手順の詳細は、後ろの節 1〜8 にあります。
-
----
-
-## 社内設計書で監査する：通しの手順
-
-社内システムにある設計書・要件定義書（Markdown）をスキル `/internal-spec-fetch` で取得し、その保存先を SPECA に指定して、監査結果が出るまでの流れです。
-
-```text
-社内システム ──(MCP)──▶ /internal-spec-fetch ──▶ internal_specs/   ← 取得先
-                                                    │  .env の SPECA_LOCAL_SPEC_DIR で指定
-                                                    ▼
-                           bash scripts/run_kokeshi.sh ──▶ outputs/04_PARTIAL_*.json
-```
-
-### 手順 1. セットアップ（最初の1回だけ）
-[2. セットアップ](#2-セットアップ最初の1回だけ) の手順をすべて済ませます。
-
-### 手順 2. 社内システムの MCP サーバーを Claude Code に接続する（最初の1回だけ）
-設計書がある社内システム（Confluence、Notion、Google Drive、ファイルサーバなど）の MCP サーバーを登録します。コマンドの中身は MCP サーバーごとに違うので、そのサーバーの説明に従ってください。
-
-```bash
-claude mcp add <サーバー名> -- <起動コマンド>    # 例。実際の書き方はサーバーの説明を参照
-claude mcp list                                  # 登録されて接続できているか確認
-```
-
-> この MCP サーバーを使うのは手順 5 のスキル実行時だけで、SPECA のパイプライン（01a〜04）からは使いません。`scripts/setup_mcp.sh` に追加する必要はありません。
-
-### 手順 3. 監査対象のコードの情報を用意する
-`outputs/TARGET_INFO.json`（監査するリポジトリとコミット）と `outputs/BUG_BOUNTY_SCOPE.json`（監査範囲と重大度）を作ります。書き方は [3. 監査対象の設定ファイルを用意する](#3-監査対象の設定ファイルを用意する) を見てください。
-
-### 手順 4. `.env` を作り、取得先のフォルダを決める
-
-```bash
-cp .env.example .env
-```
-
-`.env` に、ランタイムの設定（[4. `.env` を作る](#4-env-を作る)）と、**設計書の取得先フォルダ**を書きます。
-
-```bash
-ORCHESTRATOR_RUNNER=codex
-OPENAI_API_KEY=sk-...
-OPENAI_MODEL=gpt-6.1-sol
-SPECA_API_REASONING_EFFORT=medium
-SPECA_02C_RESOLUTION=graph
-SPECA_TARGET_WORKSPACE=target_workspace
-
-# 設計書の取得先（＝ SPECA が読む場所）
-SPECA_LOCAL_SPEC_DIR=internal_specs
-```
-
-- スキルはこの `SPECA_LOCAL_SPEC_DIR` を読んで保存先を決めます。**スキルを実行する前に設定**しておくと、取得先と SPECA が読む場所が必ず一致します。省略すると `internal_specs` になり、スキルが `.env` に追記します。
-- `internal_specs/` 以外のフォルダにする場合は、そのフォルダが `.gitignore` に入っているか確認してください（入っていなければ、スキルが追加を提案します）。
-- `SPECA_LOCAL_SPEC_DIR` を設定すると、`KEYWORDS` / `SPEC_URLS` は使われません。
-
-### 手順 5. スキルで設計書を取得する
-このリポジトリのフォルダで Claude Code を起動し、**ルートディレクトリを指定して**スキルを実行します。
-
-```bash
-cd speca
-claude
-```
-
-```text
-/internal-spec-fetch <ルートディレクトリのパス・ID・URL>
-```
-
-例：`/internal-spec-fetch https://example.atlassian.net/wiki/spaces/PAY/pages/123456` や `/internal-spec-fetch /shared/design/payment` など。
-
-スキルは次の順で進みます。途中で2回、確認を求められます。
-
-1. ルート以下を MCP で再帰的にたどり、Markdown の件数とツリーを表示する → **内容を確認して続行を指示する**
-2. すべての Markdown を、ディレクトリ構成を保ち、内容を変えずに取得先へ保存する
-3. `<取得先>/_FETCH_MANIFEST.json` に、取得元・版・SHA-256・新規／更新／変更なしを記録する
-4. 取得元から消えたのにローカルに残っているファイルがあれば一覧にする → **削除するか答える**
-5. 件数のまとめと、次に実行するコマンドを表示する
-
-### 手順 6. 取得結果を確認する
-
-```bash
-find internal_specs -name '*.md' | sort          # 取得されたファイル
-cat internal_specs/_FETCH_MANIFEST.json          # 取得元と版の記録
-```
-
-監査に含めたくないファイル（議事録など）があれば、`.env` で除外できます。
-
-```bash
-SPECA_LOCAL_SPEC_EXCLUDE=minutes/**,archive/**
-```
-
-### 手順 7. 監査を実行する
-
-```bash
-bash scripts/run_kokeshi.sh --workers 4
-```
-
-01a の実行時に、取得先から読み込んだ設計書の一覧がターミナルに表示されます。意図した文書がそろっているか確認してください。
-
-```text
-  01a (local): 12 documents from internal_specs -> outputs/01a_STATE.json
-    - local://design/payment/gateway.md  sha256:3f9a1c0e7b2d  決済ゲートウェイ 設計書
-    - local://requirements/payment.md    sha256:9be04d71a5c3  決済機能 要件定義書
-    ...
-```
-
-その後 01b〜04 が自動で進みます。詳しくは [5. 実行する](#5-実行する) を見てください。
-
-### 手順 8. 結果を見て、元の設計書までたどる
-最終結果は `outputs/04_PARTIAL_*.json` です（見方は [6. 結果を見る](#6-結果を見る)）。どの設計書で監査したかは、次の3つのファイルでたどれます。
-
-| ファイル | 分かること |
+| 何を | どこで設定するか |
 |---|---|
-| `outputs/01b_SUBGRAPH_INDEX.json` | 設計書（`local://…`）ごとに、そこから抽出された状態遷移図の一覧 |
-| `outputs/01a_STATE.json` | 監査に使った各ファイルの SHA-256（＝どの版で監査したか） |
-| `internal_specs/_FETCH_MANIFEST.json` | そのファイルの取得元 URL・版・SHA-256 |
-
-`01a_STATE.json` と `_FETCH_MANIFEST.json` の SHA-256 が一致すれば、監査に使った内容が取得元のその版と同じだと確認できます。
-
-> 現状、個々の検出結果（property）には、元になった設計書が直接は記録されていません。検出結果の内容と `01b_SUBGRAPH_INDEX.json` の図の一覧を照らし合わせて特定してください。
-
-### 設計書が更新されたとき
-手順 5 のスキルをもう一度実行して取り直してから、**`--force` を付けて**監査を再実行します。付けないと、01b が処理済みの設計書を飛ばし、古い内容のまま監査が進みます。
-
-```bash
-bash scripts/run_kokeshi.sh --workers 4 --force
-```
-
-> **社内情報の取り扱い**：設計書の内容は LLM の提供元（01b は Anthropic、01e 以降を codex にするなら OpenAI も）に送られます。社内規程で許可されているか、事前に確認してください。`internal_specs/` と `outputs/` 以下は公開リポジトリに push しないでください。
+| OpenAI API キー、モデル、推論の深さ、設計書の取得先 | `.env`（このリポジトリ内。git には入らない） |
+| 社内システムの MCP | Codex の設定（`codex mcp add` または `~/.codex/config.toml`） |
+| 監査対象のリポジトリとコミット | `outputs/TARGET_INFO.json` |
+| 監査の範囲と重大度 | `outputs/BUG_BOUNTY_SCOPE.json` |
 
 ---
 
@@ -148,11 +26,11 @@ bash scripts/run_kokeshi.sh --workers 4 --force
 |---|---|---|
 | git | リポジトリの取得 | `git --version` |
 | [uv](https://docs.astral.sh/uv/) | Python 環境 | `uv --version` |
-| Node.js 20+ / npm | Claude Code CLI のインストール | `node --version` |
-| Claude Code CLI | 01a / 01b の実行 | `claude --version` |
-| OpenAI API キー | 01e〜04 を codex で実行する場合 | — |
+| Codex CLI | 設計書の取得（スキルの実行）、リポジトリの操作 | `codex --version` |
+| ripgrep | 監査中のコード検索 | `rg --version` |
+| **OpenAI API キー** | 監査パイプライン（01b〜04）の実行 | — |
 
-> codex ランタイムは **Codex CLI を使わず OpenAI API を直接呼びます**。ChatGPT プランの `codex login` では動かないので、API の従量課金キー（`sk-...`）を用意してください。
+> **API キーは別途必要です。** Codex CLI に ChatGPT アカウントでログインしていても、監査パイプライン（`run_kokeshi.sh`）は **API キー（`sk-...`）で OpenAI API を直接呼びます**。Codex CLI のログインは、設計書の取得（手順 6）にだけ使います。
 
 ## 2. セットアップ（最初の1回だけ）
 
@@ -161,154 +39,148 @@ git clone git@github.com:kokeshiM0chi/speca.git
 cd speca
 git checkout kokeshi-for-ly
 
-# Python 依存（02c graph モード用の Tree-sitter も入れる）
-uv sync --extra graph-02c
-
-# Claude Code CLI とログイン（01a / 01b 用）
-npm install -g @anthropic-ai/claude-code
-claude auth login
-
-# MCP サーバの登録と確認（01a / 01b 用）
-bash scripts/setup_mcp.sh
-bash scripts/setup_mcp.sh --verify
+uv sync --extra graph-02c       # Python 依存（02c の graph モード用 Tree-sitter を含む）
+brew install ripgrep            # macOS の場合。Linux は apt install ripgrep など
 ```
 
-## 3. 監査対象の設定ファイルを用意する
+## 3. 社内システムの MCP を Codex に登録する（最初の1回だけ）
 
-`outputs/` に次の2ファイルが必要です。
+設計書がある社内システム（Confluence、Notion、Google Drive、ファイルサーバなど）の MCP サーバーを Codex に登録します。起動コマンドや必要なトークンは MCP サーバーごとに違うので、そのサーバーの説明を見てください。
 
-**`outputs/TARGET_INFO.json`**：監査対象のリポジトリとコミット
+```bash
+# 例1：ローカルで起動する MCP サーバー
+codex mcp add confluence -- npx -y <MCPサーバーのパッケージ>
+
+# 例2：OAuth でログインする MCP サーバー
+codex mcp login confluence
+
+codex mcp list                  # 登録されているか確認
+```
+
+細かい設定（トークンを環境変数で渡すなど）は `~/.codex/config.toml` に書きます。
+
+```toml
+[mcp_servers.confluence]
+command = "npx"
+args = ["-y", "<MCPサーバーのパッケージ>"]
+
+[mcp_servers.confluence.env]
+CONFLUENCE_TOKEN = "xxxx"
+```
+
+> MCP の設定は**このリポジトリには書きません**（トークンがリポジトリに残らないようにするため）。この MCP を使うのは設計書を取得するときだけで、監査パイプラインは使いません。
+
+## 4. 監査対象の設定ファイルを用意する
+
+`outputs/` に次の2ファイルを置きます。
+
+**`outputs/TARGET_INFO.json`**：監査するリポジトリとコミット
 
 ```json
 {
-  "project_name": "geth-audit",
-  "target_repo": "https://github.com/ethereum/go-ethereum",
-  "target_commit": "v1.14.0",
+  "project_name": "payment-audit",
+  "target_repo": "git@github.example.com:company/payment-service.git",
+  "target_commit": "v2.3.0",
   "target_language": "Go",
-  "target_layer": "execution",
-  "description": "go-ethereum v1.14.0"
+  "target_layer": "application",
+  "description": "payment-service v2.3.0"
 }
 ```
 
-**`outputs/BUG_BOUNTY_SCOPE.json`**：監査範囲と重大度の定義（無いと 01e で停止します）
+`target_repo` は、このマシンから `git clone` できる URL にします。`run_kokeshi.sh` がこれを `target_workspace/` に clone します。
+
+**`outputs/BUG_BOUNTY_SCOPE.json`**：監査の範囲と重大度の定義（無いと 01e で停止します）
 
 ```json
 {
-  "program_name": "geth-audit",
-  "in_scope": ["core/", "eth/", "p2p/"],
-  "out_of_scope": ["tests/", "docs/", "build/"],
+  "program_name": "payment-audit",
+  "in_scope": ["internal/payment/", "internal/auth/", "api/"],
+  "out_of_scope": ["test/", "docs/", "tools/"],
   "severity_classification": {
-    "CRITICAL": { "description": "Consensus failure, fund loss", "cwe": ["CWE-682"], "examples": [] },
-    "HIGH":     { "description": "Node crash from remote input", "cwe": ["CWE-400"], "examples": [] },
-    "MEDIUM":   { "description": "Partial DoS, info disclosure", "cwe": ["CWE-200"], "examples": [] },
-    "LOW":      { "description": "Quality issues", "cwe": [], "examples": [] }
+    "CRITICAL": { "description": "不正送金、認証回避", "cwe": ["CWE-287", "CWE-862"], "examples": [] },
+    "HIGH":     { "description": "他ユーザーのデータ参照・改ざん", "cwe": ["CWE-639", "CWE-863"], "examples": [] },
+    "MEDIUM":   { "description": "情報漏えい、部分的な DoS", "cwe": ["CWE-200", "CWE-400"], "examples": [] },
+    "LOW":      { "description": "品質上の問題", "cwe": [], "examples": [] }
   }
 }
 ```
 
-各フィールドの詳しい説明は [設定ファイル](website/docs/getting-started/config-files.md) を参照してください。手で書く代わりに `npx speca-cli@latest init` を使って対話形式で作ることもできます。
+各フィールドの詳しい説明は [設定ファイル](website/docs/getting-started/config-files.md) にあります。
 
-## 4. `.env` を作る
+## 5. `.env` を作る
 
 ```bash
 cp .env.example .env
 ```
 
-`.env` を開き、少なくとも次の項目を自分の環境に合わせて書き換えます。
+`.env` を開き、**`OPENAI_API_KEY` を記入**します。そのほかの項目は、テンプレートの値のままで動きます。
 
 ```bash
-# 01e〜04 を動かすランタイム（claude / codex / gemini / ollama など）
-ORCHESTRATOR_RUNNER=codex
-
-# codex の場合
-OPENAI_API_KEY=sk-...
+ORCHESTRATOR_RUNNER=codex                 # 全フェーズを OpenAI API で実行
+OPENAI_API_KEY=sk-...                     # ← 記入する
 OPENAI_MODEL=gpt-6.1-sol
-SPECA_API_REASONING_EFFORT=medium   # gpt-6.1-sol は low / medium / high / xhigh / max（none は不可）
+SPECA_API_REASONING_EFFORT=medium
 
-# 02c を LLM / MCP なしで解決する（claude 以外では必須）
-SPECA_02C_RESOLUTION=graph
-SPECA_TARGET_WORKSPACE=target_workspace   # run_kokeshi.sh が自動で clone する場所
+SPECA_02C_RESOLUTION=graph                # 02c を MCP なしで実行
+SPECA_TARGET_WORKSPACE=target_workspace   # 監査対象のコードの置き場所（自動で clone）
 
-# 01a で集める仕様書（どちらもカンマ区切り）
-KEYWORDS=geth,ethereum client,execution specs,EIP
-SPEC_URLS=https://ethereum.github.io/execution-specs/src/,https://geth.ethereum.org/docs
+SPECA_LOCAL_SPEC_DIR=internal_specs       # 設計書の取得先 ＝ SPECA が読む場所
 ```
 
-その他の項目（gemini / ollama のキー、トークン数やターン数の上限など）は `.env.example` のコメントを見てください。
+必要に応じて書く項目：
 
-> **GPT-6.1 Sol などの新しいモデルについて**：GPT-6.x は Chat Completions API ではツールを使えないため、codex ランタイムは既定で **Responses API**（`/responses`）を使います。設定は不要です。
-> - 1回の応答の上限 `SPECA_API_MAX_TOKENS`（既定 32768）には推論トークンも含まれます。ログに `response incomplete (max_output_tokens)` が出たら値を上げてください。
-> - 既定では OpenAI 側に会話を保存しません（`store=false`。毎ターン会話全体を送り直す）。保存してよい場合は `OPENAI_RESPONSES_STORE=1` にすると、送信量が減ります。
-> - 古いモデルや Chat Completions 互換のプロキシを使う場合は `OPENAI_API_MODE=chat` にします。
+| 項目 | 使うとき | 例 |
+|---|---|---|
+| `SPECA_LOCAL_SPEC_EXCLUDE` | 議事録など、監査に入れたくないファイルがある | `minutes/**,archive/**` |
+| `SPECA_LOCAL_SPEC_INCLUDE` | 対象を特定のフォルダに絞りたい | `design/**,requirements/**` |
+| `SPECA_API_MAX_TOKENS` | ログに `response incomplete (max_output_tokens)` が出る | `65536`（既定 32768） |
+| `OPENAI_RESPONSES_STORE` | OpenAI 側に会話を保存して送信量を減らしたい（社内規程を確認のうえで） | `1`（既定 `0` ＝保存しない） |
 
-> `.env` は `.gitignore` 済みです。API キーを書いたファイルは **コミットしない** でください。
+> `.env` は `.gitignore` 済みです。API キーを書いたファイルを**コミットしない**でください。
 
-全フェーズを Claude で動かしたい場合は `ORCHESTRATOR_RUNNER=claude` にし、`SPECA_02C_RESOLUTION` の行を消すか `llm` にしてください（02c が tree-sitter MCP を使う本来の方式になります）。
+書けたら、OpenAI API が使える状態か確認します。
 
-## 4b. 社内の設計書・要件定義書を使う場合（任意）
+```bash
+uv run python3 scripts/run_phase.py --list-runtimes
+```
 
-Web 上の仕様書を集める代わりに、**フォルダに置いた Markdown の設計書** を入力にできます。
+`[OK] codex` と表示され、その下に `OPENAI_MODEL: gpt-6.1-sol` と `OPENAI_API_KEY is set.` が出ていれば準備完了です。
 
-### ① 設計書を MCP で取得してフォルダに配置する（スキル `/internal-spec-fetch`）
-設計書がある社内システム（Confluence、Notion、Google Drive、ファイルサーバなど）の MCP サーバーを Claude Code に接続しておき、このリポジトリで Claude Code を開いて、**ルートディレクトリを指定して**スキルを実行します。
+## 6. 設計書を取得する（Codex のスキル `$internal-spec-fetch`）
+
+このリポジトリのフォルダで Codex を起動し、**ルートディレクトリを指定して**スキルを実行します。
+
+```bash
+cd speca
+codex
+```
 
 ```text
-/internal-spec-fetch <ルートディレクトリのパス・ID・URL>
+$internal-spec-fetch <ルートディレクトリのパス・ID・URL>
 ```
 
-スキルは次の処理を行います。
+例：`$internal-spec-fetch https://example.atlassian.net/wiki/spaces/PAY/pages/123456`、`$internal-spec-fetch /shared/design/payment`
 
-1. MCP を使い、ルートディレクトリ以下を**再帰的に**たどって Markdown の文書を一覧にする（件数とツリーを表示して確認を求める）
-2. すべての Markdown を取得し、**ディレクトリ構成を保ったまま、内容を一切変えずに** `internal_specs/` 以下に配置する（Markdown 以外の画像や PDF は取得しない）
-3. 出どころ（取得元のパス・URL・版・SHA-256）を `internal_specs/_FETCH_MANIFEST.json` に記録する。前回からの新規・更新・変更なしも判定する
-4. 取得元から消えたのにローカルに残っているファイルがあれば一覧にし、削除するかどうかを確認する
-5. `.env` に `SPECA_LOCAL_SPEC_DIR` が無ければ追記し、次に実行するコマンドを案内する
+`/skills` と入力すると、使えるスキルの一覧を確認できます。スキルを追加・更新した直後は、Codex を起動し直してください。
 
-`internal_specs/` は `.gitignore` 済みです。手作業でフォルダに Markdown を置いても同じように使えます。
+スキルは次の順で進みます。途中で2回、確認を求められます。
 
-### ② `.env` でフォルダを指定する
+1. MCP でルート以下を再帰的にたどり、Markdown の件数とツリーを表示する → **内容を確認して続行を指示する**
+2. すべての Markdown を、**ディレクトリ構成を保ち、内容を変えずに** `internal_specs/` に保存する
+3. `internal_specs/_FETCH_MANIFEST.json` に、取得元・版・SHA-256・新規／更新／変更なしを記録する
+4. 取得元から消えたのにローカルに残っているファイルがあれば一覧にする → **削除するか答える**
+5. 件数のまとめと、次に実行するコマンドを表示する
+
+取得結果を確認します。
 
 ```bash
-SPECA_LOCAL_SPEC_DIR=internal_specs                # 設計書を入れたフォルダ（絶対パスも可）
-# SPECA_LOCAL_SPEC_INCLUDE=**/*.md,**/*.markdown   # 対象にするファイル（既定値）
-# SPECA_LOCAL_SPEC_EXCLUDE=minutes/**,archive/**   # 除外するファイル（議事録など）
+find internal_specs -name '*.md' | sort          # 取得されたファイル
+cat internal_specs/_FETCH_MANIFEST.json          # 取得元と版の記録
 ```
 
-`SPECA_LOCAL_SPEC_DIR` を設定すると、`KEYWORDS` / `SPEC_URLS` は使われません。あとは手順 5 と同じく `bash scripts/run_kokeshi.sh` を実行します。
+> 手作業で `internal_specs/` に Markdown を置いても同じように使えます。
 
-### 何が起きるか
-- **01a**：Web を巡回せず、フォルダ内の Markdown を一覧にします（LLM は使いません）。隠しファイル（`.git` など）とシンボリックリンクは対象外です。
-- 対象のファイルは `outputs/01a_local_specs/` に**コピーして保存**され、01b はこのコピーを読みます。
-- **01b 以降**：通常の Web 仕様書の場合と同じように処理されます。
-
-### どの設計書を入れたかの記録
-`outputs/01a_STATE.json` に、処理した全ファイルが記録されます。
-
-```json
-{
-  "url": "local://design/auth.md",
-  "title": "認証基盤 設計書",
-  "local_path": "outputs/01a_local_specs/design/auth.md",
-  "source_path": "/Users/you/speca/internal_specs/design/auth.md",
-  "sha256": "3f9a…",
-  "size_bytes": 18234
-}
-```
-
-- `sha256` を見れば、どの版の設計書で監査したかがわかります。
-- `outputs/01a_local_specs/` には、実際に処理した内容そのものが残ります。
-- 01a の実行時にも、一覧がターミナルに表示されます。
-
-### 設計書を更新したとき
-01a は毎回フォルダを読み直し、内容が変わったファイルがあれば警告を出します。ただし 01b は処理済みの設計書を飛ばすため、**更新内容を反映するには `--force` を付けて再実行**してください。
-
-```bash
-bash scripts/run_kokeshi.sh --workers 4 --force
-```
-
-> **社内情報の取り扱い**：設計書の内容は LLM の提供元（01b は Anthropic、01e 以降を codex にするなら OpenAI も）に送られます。社内規程で許可されているか、事前に確認してください。また、`outputs/` 以下（特に 01b の図や 03 / 04 の結果）にも設計書から派生した内容が含まれます。公開リポジトリには push しないでください。
-
-## 5. 実行する
+## 7. 監査を実行する
 
 ```bash
 bash scripts/run_kokeshi.sh --workers 4
@@ -316,15 +188,22 @@ bash scripts/run_kokeshi.sh --workers 4
 
 スクリプトは次の順で処理します。
 
-1. `.env`、`outputs/TARGET_INFO.json`、`outputs/BUG_BOUNTY_SCOPE.json`、`claude` コマンドがそろっているか確認する
-2. `target_workspace/` が無ければ、`TARGET_INFO.json` のリポジトリを clone し、指定コミットを checkout する
-3. 01a と 01b を **claude** で実行する
-4. 01e、02c、03、04 を **`.env` の `ORCHESTRATOR_RUNNER`** で実行する
+1. `.env`、`TARGET_INFO.json`、`BUG_BOUNTY_SCOPE.json` がそろっているか確認する（ripgrep が無ければ警告を出す）
+2. `target_workspace/` が無ければ、監査対象のリポジトリを clone し、指定のコミットに合わせる
+3. 01a〜04 を **すべて `gpt-6.1-sol`（OpenAI API）で**実行する
+   - **01a**：`internal_specs/` の Markdown を一覧にし、`outputs/01a_local_specs/` にコピーして記録する（LLM は使わない）
+   - **01b**：設計書ごとに状態遷移図（`.mmd`）と不変条件を抜き出す
+   - **01e**：セキュリティプロパティを生成する
+   - **02c**：プロパティを、監査対象コードの該当箇所に対応づける（LLM を使わない graph モード）
+   - **03**：プロパティがコード上で成り立つかを証明しようとし、証明が破れた箇所を脆弱性の候補にする
+   - **04**：誤検知を落とし、重大度を付け直す
 
-起動時には `.env` から読み込んだキー名だけが表示され、値は表示されません。
+01a では、読み込んだ設計書の一覧が表示されます。意図した文書がそろっているか確認してください。
 
 ```text
-Loaded env file .env: ORCHESTRATOR_RUNNER, OPENAI_API_KEY, OPENAI_MODEL, ...
+  01a (local): 12 documents from internal_specs -> outputs/01a_STATE.json
+    - local://design/payment/gateway.md  sha256:3f9a1c0e7b2d  決済ゲートウェイ 設計書
+    - local://requirements/payment.md    sha256:9be04d71a5c3  決済機能 要件定義書
 ```
 
 後ろに付けた引数は、そのまま `run_phase.py` に渡されます。
@@ -332,61 +211,83 @@ Loaded env file .env: ORCHESTRATOR_RUNNER, OPENAI_API_KEY, OPENAI_MODEL, ...
 | 例 | 効果 |
 |---|---|
 | `--workers 4` | 各フェーズの並列ワーカー数 |
-| `--max-concurrent 16` | 同時に実行する LLM 呼び出しの上限 |
+| `--max-concurrent 16` | 同時に実行する API 呼び出しの上限 |
 | `--force` | 途中結果を無視して最初からやり直す |
-| `--env-file .env.gemini` | 別の設定ファイルを使う（`SPECA_ENV_FILE=.env.gemini bash scripts/run_kokeshi.sh` でも可） |
 
-途中で止まっても、もう一度同じコマンドを実行すれば処理済みの項目は飛ばして続きから再開します。
+途中で止まっても、同じコマンドをもう一度実行すれば、処理済みの項目は飛ばして続きから再開します。
 
-## 6. 結果を見る
+## 8. 結果を見る
 
 | ファイル | 内容 |
 |---|---|
 | `outputs/04_PARTIAL_*.json` | **最終結果**。`CONFIRMED_VULNERABILITY` / `CONFIRMED_POTENTIAL` が要確認の脆弱性 |
 | `outputs/03_PARTIAL_*.json` | 監査（証明の試み）の結果 |
 | `outputs/01e_PARTIAL_*.json` | 生成されたセキュリティプロパティ |
-| `outputs/{phase}_RUN_MANIFEST.json` | 使ったモデルと設定の記録（codex など API ランタイムのみ） |
-| `outputs/logs/` | 各バッチの実行ログ |
+| `outputs/graphs/` | 01b が設計書から作った状態遷移図（`.mmd`） |
+| `outputs/{phase}_RUN_MANIFEST.json` | 使ったモデル・推論の深さ・設定の記録 |
+| `outputs/logs/` | 各バッチの実行ログ（API のエラーもここに出る） |
 
-TUI で一覧するには次のコマンドを使います。
+### どの設計書で監査したかをたどる
+
+| ファイル | 分かること |
+|---|---|
+| `outputs/01b_SUBGRAPH_INDEX.json` | 設計書（`local://…`）ごとに、そこから抜き出した状態遷移図の一覧 |
+| `outputs/01a_STATE.json` | 監査に使った各ファイルの SHA-256（＝どの版で監査したか） |
+| `internal_specs/_FETCH_MANIFEST.json` | そのファイルの取得元 URL・版・SHA-256 |
+
+`01a_STATE.json` と `_FETCH_MANIFEST.json` の SHA-256 が一致すれば、監査に使った内容が取得元のその版と同じだと確認できます。
+
+> 現状、個々の検出結果（property）には元の設計書が直接は記録されていません。検出結果の内容と `01b_SUBGRAPH_INDEX.json` の図の一覧を照らし合わせて特定してください。
+
+## 9. 設計書が更新されたとき
+
+手順 6 のスキルで取り直してから、**`--force` を付けて**監査を再実行します。付けないと、01b が処理済みの設計書を飛ばし、古い内容のまま監査が進みます。
 
 ```bash
-npx speca-cli@latest browse outputs/04_PARTIAL_*.json
+bash scripts/run_kokeshi.sh --workers 4 --force
 ```
 
-## 7. フェーズを個別に実行する
-
-スクリプトを使わずに、特定のフェーズだけ実行することもできます。この場合も `.env` は自動で読み込まれます。
+## 10. フェーズを個別に実行する
 
 ```bash
-# 状態確認（どのランタイムが使えるか）
-uv run python3 scripts/run_phase.py --list-runtimes
-
-# 03 と 04 だけやり直す
-uv run python3 scripts/run_phase.py --phase 03 04 --force --workers 4
-
-# 一時的に別のランタイムで実行する（コマンドラインのフラグが .env より優先）
-uv run python3 scripts/run_phase.py --phase 04 --runtime claude
+uv run python3 scripts/run_phase.py --phase 03 04 --force --workers 4   # 03 と 04 だけやり直す
 ```
 
-設定値の優先順位は **コマンドラインのフラグ > シェルで export した値 > `.env`** です。
+`.env` は自動で読み込まれます。設定値の優先順位は **コマンドラインのフラグ > シェルで export した値 > `.env`** です。
 
-## 8. うまくいかないとき
+## 11. うまくいかないとき
 
 | 症状 | 対処 |
 |---|---|
-| `ERROR: .env not found` | `cp .env.example .env` で作成する |
-| `ERROR: outputs/TARGET_INFO.json not found` | 手順 3 のファイルを作成する |
+| `ERROR: .env not found` | `cp .env.example .env` で作る |
+| `ERROR: outputs/TARGET_INFO.json not found` | 手順 4 のファイルを作る |
+| `ERROR: 01a local mode: ... is not a directory` | 手順 6 で設計書を取得したか、`SPECA_LOCAL_SPEC_DIR` のパスが正しいか確認する |
 | `--list-runtimes` で codex が `[..]` のまま | `.env` の `OPENAI_API_KEY` が空になっていないか確認する |
+| ログ（`outputs/logs/`）に `api_error` の `401` | API キーが間違っている、または無効 |
+| ログに `api_error` の `400` | ログに出ているエラーの内容を確認する（モデル名や推論の深さの指定が正しいか） |
+| `response incomplete (max_output_tokens)` | `.env` の `SPECA_API_MAX_TOKENS` を上げる（例：`65536`） |
 | `02c(graph): SPECA_TARGET_WORKSPACE not set/found` | `target_workspace/` が存在するか、`uv sync --extra graph-02c` を済ませたか確認する |
-| 01a / 01b が MCP エラーで失敗する | `bash scripts/setup_mcp.sh --verify` と `claude auth login` を確認する |
+| Codex でスキルが出てこない | このリポジトリのフォルダで `codex` を起動しているか確認し、Codex を起動し直す |
+| スキルが「MCP が無い」と言う | `codex mcp list` で社内 MCP が登録されているか確認する |
 | 監査対象のコミットを変えたい | `TARGET_INFO.json` を書き換え、`rm -rf target_workspace` してから再実行する |
 
 ### 制限事項
-- codex などの API ランタイムでモデルが使えるツールは Read / Grep / Glob / Write だけです。01a / 01b を claude で実行するのはこのためです。
-- モデルによって結果の量と質は変わります。同じ対象を比較するときはモデルをそろえてください。
+- 監査パイプラインで、モデルが使えるのはファイルの読み書きと検索（Read / Grep / Glob / Write）だけです。Web 上の仕様書を自動で集める機能（01a の Web 巡回）は Claude が必要なため、このブランチでは使いません。
+- 表示される費用は、Claude の単価で計算した見積もりです。gpt-6.1-sol では実際の約 1.5 倍の金額が表示されます（予算の上限としては安全側です）。
+- モデルによって検出結果の量と質は変わります。同じ対象を比較するときはモデルをそろえてください。
+
+> **社内情報の取り扱い**：設計書の内容は OpenAI に送られます。社内規程で許可されているか、事前に確認してください。`internal_specs/` と `outputs/` 以下には設計書由来の内容が含まれます。このブランチではどちらも `.gitignore` 済みですが、公開リポジトリには絶対に push しないでください。
+
+---
+
+## 付録：Claude で動かす場合
+
+Claude Code が使える環境では、`.env` で `ORCHESTRATOR_RUNNER=claude` にすると全フェーズを Claude で実行します（`npm install -g @anthropic-ai/claude-code`、`claude auth login`、`bash scripts/setup_mcp.sh` が必要）。スキルは Claude Code では `/internal-spec-fetch <ルート>` で実行できます。
+
+`SPECA_LOCAL_SPEC_DIR` を設定せずに Web 上の仕様書（`KEYWORDS` / `SPEC_URLS`）を使う場合、01a / 01b は Claude で、01e〜04 は codex で実行されます。
 
 ## 関連ドキュメント
+- [AGENTS.md](AGENTS.md)：Codex 向けのプロジェクト説明
 - [README.md](README.md)：プロジェクト全体の概要
 - [Multi-runtime バックエンド](website/docs/operations/multi-runtime.md)：各ランタイムの詳細と `.env` の読み込みルール
 - [設定ファイル](website/docs/getting-started/config-files.md)：`TARGET_INFO.json` と `BUG_BOUNTY_SCOPE.json` のスキーマ

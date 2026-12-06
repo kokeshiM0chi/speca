@@ -48,6 +48,9 @@ class PhaseConfig(BaseModel):
     # File paths
     skill_path: Path
     prompt_path: Path
+    # Prompt used by API runtimes (codex / gemini / ollama / api), which have
+    # no skills and no MCP — only Read/Grep/Glob/Write. None = prompt_path.
+    api_prompt_path: Path | None = None
     queue_pattern: str
     output_pattern: str
 
@@ -284,6 +287,8 @@ PHASE_CONFIGS: dict[str, PhaseConfig] = {
         description="Extract structured subgraphs from specifications",
         skill_path=Path(".claude/skills/subgraph-extractor/SKILL.md"),
         prompt_path=Path("prompts/01b_extract_worker.md"),
+        # Inlined skill, local specs only (01a local mode): no fetch / MCP.
+        api_prompt_path=Path("prompts/01b_extract_worker_api.md"),
         queue_pattern="outputs/01b_QUEUE_{worker_id}.json",
         output_pattern="outputs/01b_PARTIAL_*.json",
         depends_on=["01a"],

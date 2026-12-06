@@ -522,7 +522,18 @@ class APIRunner:
         # Build queue and context files (same format as ClaudeRunner)
         queue_path = self.output_dir / f"{phase_id}_ASYNC_QUEUE_W{worker_id}B{batch_index}_{timestamp}.json"
         context_path = self.output_dir / f"{phase_id}_CONTEXT_W{worker_id}B{batch_index}_{timestamp}.json"
-        result_path = self.output_dir / f"{phase_id}_PARTIAL_W{worker_id}B{batch_index}_{timestamp}.json"
+        # Directory-mode phases (01b) write artifacts into a per-batch dir
+        # (same layout as ClaudeRunner: outputs/graphs/batch_w*b*_*) and
+        # return their result as a JSON envelope in the final message.
+        directory_mode = self.config.output_mode == "directory"
+        if directory_mode:
+            batch_output_dir = self.output_dir / "graphs" / f"batch_w{worker_id}b{batch_index}_{timestamp}"
+            batch_output_dir.mkdir(parents=True, exist_ok=True)
+            result_path = batch_output_dir / ".no_result_file"
+            output_kwargs = {"output_dir": str(batch_output_dir)}
+        else:
+            result_path = self.output_dir / f"{phase_id}_PARTIAL_W{worker_id}B{batch_index}_{timestamp}.json"
+            output_kwargs = {"output_file": str(result_path)}
         log_file = self.log_dir / f"{phase_id}_w{worker_id}b{batch_index}_{timestamp}.log.jsonl"
 
         # Build payloads
@@ -558,7 +569,7 @@ class APIRunner:
             batch_size=len(batch),
             iteration=batch_index,
             timestamp=timestamp,
-            output_file=str(result_path),
+            **output_kwargs,
         )
 
         # Run the conversation loop
@@ -997,7 +1008,8 @@ class APIRunner:
         stay OUT of the cached span, otherwise every batch would write a
         distinct cache entry that is never read.
         """
-        with open(resolve_core_asset(self.config.prompt_path), encoding="utf-8") as f:
+        prompt_path = self.config.api_prompt_path or self.config.prompt_path
+        with open(resolve_core_asset(prompt_path), encoding="utf-8") as f:
             template_body = f.read()
 
         def _quote(v: Any) -> str:

@@ -215,3 +215,74 @@ def test_invalid_mode_falls_back(monkeypatch, capsys):
     r = CodexAPIRunner(get_phase_config("03"), asyncio.Semaphore(1))
     assert r.api_mode == "responses"
     assert "OPENAI_API_MODE" in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------------------
+# Phase 01b on API runtimes (codex-only operation, kokeshi-for-ly)
+# ---------------------------------------------------------------------------
+
+ENVELOPE = {"specs": [{
+    "source_url": "local://design/auth.md",
+    "title": "Auth design",
+    "sub_graphs": [{"id": "SG-001", "name": "login",
+                    "mermaid_file": "design-auth/SG-001_login.mmd",
+                    "invariants": ["INV-001: caller authenticated"]}],
+}]}
+
+
+def test_01b_directory_mode_with_api_prompt(tmp_path):
+    from pathlib import Path
+
+    seen = {}
+
+    def handler(request):
+        body = json.loads(request.content)
+        prompt = body["input"][0]["content"]
+        seen["prompt"] = prompt
+        out_dir = re.findall(r"OUTPUT_DIR=(\S+)", prompt)[-1]
+        seen["out_dir"] = out_dir
+        Path(out_dir, "design-auth").mkdir(parents=True, exist_ok=True)
+        Path(out_dir, "design-auth", "SG-001_login.mmd").write_text("stateDiagram-v2\n")
+        text = "done\n```json\n" + json.dumps(ENVELOPE) + "\n```\nOutput Directory: " + out_dir
+        return httpx.Response(200, json=_resp("resp_1", [{
+            "type": "message", "id": "m", "role": "assistant", "status": "completed",
+            "content": [{"type": "output_text", "text": text}]}]))
+
+    runner = CodexAPIRunner(get_phase_config("01b"), asyncio.Semaphore(1))
+    runner._http_transport = httpx.MockTransport(handler)
+    item = {"url": "local://design/auth.md", "title": "Auth design",
+            "local_path": "outputs/01a_local_specs/design/auth.md"}
+    results = asyncio.run(runner._execute_batch([item], 0, 0))
+
+    assert results == ENVELOPE["specs"]
+    # API-runtime prompt (inlined skill, no MCP) — not the Claude worker prompt.
+    assert "Inlined subgraph-extractor skill" in seen["prompt"]
+    assert "/subgraph-extractor" not in seen["prompt"]
+    assert "OUTPUT_FILE=" not in seen["prompt"].splitlines()[-1]
+    # Same per-batch layout as ClaudeRunner so 01e / disk recovery find it.
+    assert re.search(r"/graphs/batch_w0b0_\d+$", seen["out_dir"])
+    # local_path reaches the model through the context file.
+    ctx = re.findall(r"CONTEXT_FILE=(\S+)", seen["prompt"])[-1]
+    assert json.loads(Path(ctx).read_text())["local://design/auth.md"]["local_path"].endswith("auth.md")
+
+
+def test_api_prompt_path_config():
+    from pathlib import Path
+
+    cfg = get_phase_config("01b")
+    assert cfg.api_prompt_path == Path("prompts/01b_extract_worker_api.md")
+    repo = Path(__file__).resolve().parent.parent
+    assert (repo / cfg.api_prompt_path).is_file()
+    # Phases without an override keep using prompt_path.
+    assert get_phase_config("03").api_prompt_path is None
+
+
+def test_internal_spec_fetch_skill_mirrors_identical():
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parent.parent
+    codex = repo / ".agents/skills/internal-spec-fetch/SKILL.md"
+    claude = repo / ".claude/skills/internal-spec-fetch/SKILL.md"
+    assert codex.read_bytes() == claude.read_bytes()
+    head = codex.read_text(encoding="utf-8").split("---")[1]
+    assert "name: internal-spec-fetch" in head and "description:" in head

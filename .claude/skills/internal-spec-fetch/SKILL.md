@@ -11,8 +11,10 @@ MCP, fetch **every Markdown document** under it, and place each one at the
 same relative path inside the local-spec directory. SPECA then snapshots and
 hashes these files (`scripts/orchestrator/local_specs.py`).
 
-This skill is interactive and runs in the user's Claude Code session with the
-MCP servers they have connected. Reply in the language the user writes in.
+This skill is interactive and runs in the user's coding-agent session (Codex
+or Claude Code) with the MCP servers they have connected. Reply in the
+language the user writes in. This file is kept identical in
+`.agents/skills/` (Codex) and `.claude/skills/` (Claude Code).
 
 ## Ground rules
 
@@ -37,7 +39,9 @@ MCP servers they have connected. Reply in the language the user writes in.
    documents (e.g. names containing `filesystem`, `confluence`, `atlassian`,
    `notion`, `drive`, `docs`, `wiki`, `sharepoint`, `box`). If several could
    serve the root, ask which one. If none is connected, stop and tell the user
-   to connect it first (`claude mcp add ...`).
+   to connect it first — Codex: `codex mcp add <name> -- <command>` (or
+   `~/.codex/config.toml`); Claude Code: `claude mcp add --scope local ...` —
+   then restart the session and re-run this skill.
    - All listing and reading of the source goes through the MCP tools — also
      when the source is a file server or filesystem MCP. Do not bypass MCP
      with shell commands or the built-in Read tool on the source side; those
