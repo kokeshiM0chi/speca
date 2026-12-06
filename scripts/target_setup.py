@@ -4,12 +4,17 @@
 Subcommands
 -----------
 inspect --repo URL [--ref REF] [--output-dir DIR] [--workspace DIR] [--write]
-        [--project-name NAME] [--description TEXT] [--layer LAYER] [--language LANG]
+        [--via auto|gh|git] [--project-name NAME] [--description TEXT]
+        [--layer LAYER] [--language LANG]
     Resolve REF (branch / tag / commit; default: the remote's default branch)
     to a full commit SHA, clone/reuse the target into the workspace
     (default: target_workspace) at that commit, and print a JSON analysis
     (resolved ref, languages, directory candidates for in/out of scope).
     With --write, also write <output-dir>/TARGET_INFO.json.
+
+checkout [--output-dir DIR] [--workspace DIR] [--via auto|gh|git]
+    Make the workspace match <output-dir>/TARGET_INFO.json (clone or switch
+    to target_commit). Used by run_kokeshi.sh.
 
 check-scope [--output-dir DIR] [--workspace DIR]
     Validate <output-dir>/BUG_BOUNTY_SCOPE.json: required keys, non-empty
@@ -17,6 +22,14 @@ check-scope [--output-dir DIR] [--workspace DIR]
     in the workspace. Exit 1 on errors, 0 otherwise (warnings printed).
 
 Output dir resolution: --output-dir > SPECA_OUTPUT_DIR (shell or .env) > outputs.
+
+GitHub access (--via, default $SPECA_TARGET_VIA or auto): ``gh`` resolves refs with ``gh api`` and clones with
+``gh repo clone`` using the user's ``gh auth login`` session (github.com or
+GitHub Enterprise); ``git`` uses ``git ls-remote`` / ``git clone`` with the
+user's git credentials. ``auto`` (default) uses gh when the repository is on
+a GitHub host and gh is logged in to that host, otherwise git. The repository
+may be given as a URL (https / ssh) or as OWNER/REPO (host: $GH_HOST or
+github.com).
 """
 
 from __future__ import annotations
@@ -27,8 +40,10 @@ import fnmatch
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import urllib.parse
 from pathlib import Path, PurePosixPath
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -64,14 +79,17 @@ CONTAINER_DIRS = {"src", "internal", "pkg", "app", "apps", "lib", "libs", "packa
                   "services", "modules", "cmd", "crates", "components"}
 
 
+def _load_dotenv() -> None:
+    """Load .env (or $SPECA_ENV_FILE) without overriding the shell, like run_phase.py."""
+    env_file = Path(os.environ.get("SPECA_ENV_FILE", REPO_ROOT / ".env"))
+    if env_file.is_file():
+        from orchestrator.envfile import load_env_file
+        load_env_file(env_file)
+
+
 def _output_root(cli: str | None) -> Path:
     if cli:
         return Path(cli)
-    if not os.environ.get("SPECA_OUTPUT_DIR"):
-        env_file = Path(os.environ.get("SPECA_ENV_FILE", REPO_ROOT / ".env"))
-        if env_file.is_file():
-            from orchestrator.envfile import load_env_file
-            load_env_file(env_file)
     return Path(os.environ.get("SPECA_OUTPUT_DIR", "outputs") or "outputs")
 
 
@@ -82,8 +100,98 @@ def _git(*args: str, cwd: Path | None = None, check: bool = True) -> str:
     return proc.stdout
 
 
-def resolve_ref(repo: str, ref: str | None) -> dict:
+# ---------------------------------------------------------------------------
+# GitHub / gh support
+# ---------------------------------------------------------------------------
+
+# GitHub owners start with an alphanumeric (so ./x and ../x are never shorthand).
+_SHORTHAND_RE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9_.-]+?)(?:\.git)?$")
+_GH_CREDENTIAL = ["-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential"]
+
+
+def parse_github(repo: str) -> tuple[str, str, str] | None:
+    """Return (host, owner, name) for OWNER/REPO, https or ssh GitHub-style URLs."""
+    r = repo.strip()
+    m = _SHORTHAND_RE.match(r)
+    if m and "://" not in r and ":" not in r and not Path(r).exists():
+        return (os.environ.get("GH_HOST") or "github.com", m.group(1), m.group(2))
+    m = re.match(r"^(?:https?|ssh)://(?:[^@/]+@)?([^/:]+)(?::\d+)?/([^/]+)/([^/]+?)(?:\.git)?/?$", r)
+    if not m:
+        m = re.match(r"^[^@/]+@([^:/]+):([^/]+)/([^/]+?)(?:\.git)?/?$", r)
+    if m:
+        return (m.group(1).lower(), m.group(2), m.group(3))
+    return None
+
+
+def _gh(*args: str, host: str | None = None) -> str:
+    env = dict(os.environ)
+    if host:
+        env["GH_HOST"] = host
+    proc = subprocess.run(["gh", *args], capture_output=True, text=True, env=env)
+    if proc.returncode != 0:
+        raise RuntimeError(f"gh {' '.join(args)} failed: {(proc.stderr or proc.stdout).strip()}")
+    return proc.stdout
+
+
+def gh_logged_in(host: str) -> bool:
+    if not shutil.which("gh"):
+        return False
+    proc = subprocess.run(["gh", "auth", "status", "--hostname", host],
+                          capture_output=True, text=True)
+    return proc.returncode == 0
+
+
+def choose_via(repo: str, via: str = "auto") -> str:
+    gh_repo = parse_github(repo)
+    if via == "git":
+        if gh_repo and _SHORTHAND_RE.match(repo.strip()) and "://" not in repo:
+            raise RuntimeError("OWNER/REPO shorthand needs --via gh (or pass a full URL)")
+        return "git"
+    if via == "gh":
+        if not gh_repo:
+            raise RuntimeError(f"--via gh: {repo!r} is not a GitHub repository URL or OWNER/REPO")
+        if not gh_logged_in(gh_repo[0]):
+            raise RuntimeError(
+                f"gh is not installed or not logged in to {gh_repo[0]}: run "
+                f"`gh auth login --hostname {gh_repo[0]}`")
+        return "gh"
+    if gh_repo and gh_logged_in(gh_repo[0]):
+        return "gh"
+    if gh_repo and _SHORTHAND_RE.match(repo.strip()) and "://" not in repo:
+        raise RuntimeError(
+            f"{repo!r} is OWNER/REPO shorthand but gh is not logged in to {gh_repo[0]}: "
+            f"run `gh auth login --hostname {gh_repo[0]}` or pass a full git URL")
+    return "git"
+
+
+def gh_resolve_ref(repo: str, ref: str | None) -> dict:
+    host, owner, name = parse_github(repo)  # type: ignore[misc]
+    base = f"repos/{owner}/{name}"
+    if not ref:
+        branch = _gh("api", "--hostname", host, base, "--jq", ".default_branch", host=host).strip()
+        sha = _gh("api", "--hostname", host, f"{base}/commits/{urllib.parse.quote(branch, safe='')}",
+                  "--jq", ".sha", host=host).strip()
+        return {"type": "branch", "label": branch, "commit": sha}
+    try:
+        sha = _gh("api", "--hostname", host, f"{base}/commits/{urllib.parse.quote(ref, safe='')}",
+                  "--jq", ".sha", host=host).strip()
+    except RuntimeError as e:
+        raise RuntimeError(
+            f"ref {ref!r} not found on {owner}/{name} (branch, tag or commit SHA expected): {e}")
+    if SHA_RE.match(ref.lower()):
+        return {"type": "commit", "label": ref, "commit": sha}
+    try:
+        _gh("api", "--hostname", host, f"{base}/git/ref/tags/{ref}", "--jq", ".ref", host=host)
+        kind = "tag"
+    except RuntimeError:
+        kind = "branch"
+    return {"type": kind, "label": ref, "commit": sha}
+
+
+def resolve_ref(repo: str, ref: str | None, via: str = "git") -> dict:
     """Resolve *ref* on *repo* to {'type', 'label', 'commit'} without cloning."""
+    if via == "gh":
+        return gh_resolve_ref(repo, ref)
     if ref and SHA_RE.match(ref.lower()):
         return {"type": "commit", "label": ref, "commit": ref.lower()}  # verified after clone
     if not ref:
@@ -109,6 +217,9 @@ def resolve_ref(repo: str, ref: str | None) -> dict:
 
 
 def _norm_remote(url: str) -> str:
+    gh_repo = parse_github(url)
+    if gh_repo:
+        return f"{gh_repo[0]}/{gh_repo[1]}/{gh_repo[2]}".lower()
     u = url.strip().rstrip("/").removesuffix(".git")
     m = re.match(r"^(?:ssh://)?git@([^:/]+)[:/](.+)$", u)
     if m:
@@ -116,7 +227,7 @@ def _norm_remote(url: str) -> str:
     return re.sub(r"^[a-z+]+://([^@/]+@)?", "", u).lower()
 
 
-def ensure_workspace(repo: str, commit: str, workspace: Path) -> str:
+def ensure_workspace(repo: str, commit: str, workspace: Path, via: str = "git") -> str:
     """Clone or reuse *workspace* at *commit*. Returns the full HEAD SHA."""
     if (workspace / ".git").exists():
         origin = _git("remote", "get-url", "origin", cwd=workspace, check=False).strip()
@@ -129,8 +240,13 @@ def ensure_workspace(repo: str, commit: str, workspace: Path) -> str:
         if not head.startswith(commit):
             if _git("status", "--porcelain", cwd=workspace).strip():
                 raise RuntimeError(f"{workspace}/ has local changes; refusing to switch commits.")
-            _git("fetch", "--quiet", "origin", cwd=workspace)
+            cred = _GH_CREDENTIAL if via == "gh" and origin.startswith("http") else []
+            _git(*cred, "fetch", "--quiet", "origin", cwd=workspace)
             _git("checkout", "--quiet", "--detach", commit, cwd=workspace)
+    elif via == "gh":
+        host = parse_github(repo)[0]  # type: ignore[index]
+        _gh("repo", "clone", repo, str(workspace), "--", "--quiet", "--no-checkout", host=host)
+        _git("checkout", "--quiet", "--detach", commit, cwd=workspace)
     else:
         _git("clone", "--quiet", "--no-checkout", repo, str(workspace))
         _git("checkout", "--quiet", "--detach", commit, cwd=workspace)
@@ -181,8 +297,9 @@ def analyze(workspace: Path) -> dict:
 def cmd_inspect(a: argparse.Namespace) -> int:
     out_root = _output_root(a.output_dir)
     workspace = Path(a.workspace)
-    ref = resolve_ref(a.repo, a.ref)
-    head = ensure_workspace(a.repo, ref["commit"], workspace)
+    via = choose_via(a.repo, a.via)
+    ref = resolve_ref(a.repo, a.ref, via)
+    head = ensure_workspace(a.repo, ref["commit"], workspace, via)
     if not head.startswith(ref["commit"]):
         raise RuntimeError(f"checked out {head}, expected {ref['commit']}")
     ref["commit"] = head
@@ -200,6 +317,7 @@ def cmd_inspect(a: argparse.Namespace) -> int:
         "description": a.description or "",
     }
     result = {
+        "access": via,
         "output_dir": str(out_root),
         "workspace": str(workspace),
         "target_info": target_info,
@@ -214,6 +332,25 @@ def cmd_inspect(a: argparse.Namespace) -> int:
             json.dumps(target_info, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         result["written"] = str(out_root / "TARGET_INFO.json")
     print(json.dumps(result, indent=2, ensure_ascii=False))
+    return 0
+
+
+def cmd_checkout(a: argparse.Namespace) -> int:
+    out_root = _output_root(a.output_dir)
+    info_path = out_root / "TARGET_INFO.json"
+    try:
+        info = json.loads(info_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as e:
+        raise RuntimeError(f"cannot read {info_path}: {e}")
+    repo, commit = info.get("target_repo", ""), info.get("target_commit", "")
+    if not repo or not commit:
+        raise RuntimeError(f"{info_path} needs target_repo and target_commit")
+    via = choose_via(repo, a.via)
+    head = ensure_workspace(repo, commit, Path(a.workspace), via)
+    if not head.startswith(commit):
+        raise RuntimeError(f"checked out {head}, expected {commit}")
+    print(json.dumps({"ok": True, "access": via, "workspace": a.workspace,
+                      "target_repo": repo, "commit": head}, ensure_ascii=False))
     return 0
 
 
@@ -273,6 +410,10 @@ def cmd_check_scope(a: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    _load_dotenv()
+    default_via = os.environ.get("SPECA_TARGET_VIA", "auto").strip() or "auto"
+    if default_via not in ("auto", "gh", "git"):
+        default_via = "auto"
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
     i = sub.add_parser("inspect")
@@ -281,16 +422,22 @@ def main(argv: list[str] | None = None) -> int:
     i.add_argument("--output-dir")
     i.add_argument("--workspace", default="target_workspace")
     i.add_argument("--write", action="store_true")
+    i.add_argument("--via", choices=["auto", "gh", "git"], default=default_via)
     i.add_argument("--project-name")
     i.add_argument("--description")
     i.add_argument("--layer")
     i.add_argument("--language")
+    k = sub.add_parser("checkout")
+    k.add_argument("--output-dir")
+    k.add_argument("--workspace", default="target_workspace")
+    k.add_argument("--via", choices=["auto", "gh", "git"], default=default_via)
     c = sub.add_parser("check-scope")
     c.add_argument("--output-dir")
     c.add_argument("--workspace", default="target_workspace")
     a = p.parse_args(argv)
     try:
-        return cmd_inspect(a) if a.cmd == "inspect" else cmd_check_scope(a)
+        return {"inspect": cmd_inspect, "checkout": cmd_checkout,
+                "check-scope": cmd_check_scope}[a.cmd](a)
     except RuntimeError as e:
         print(json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False), file=sys.stderr)
         return 2

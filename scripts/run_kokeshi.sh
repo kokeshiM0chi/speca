@@ -14,8 +14,8 @@
 # - codex / other API runtimes without SPECA_LOCAL_SPEC_DIR (web specs):
 #     01a/01b need web fetch + MCP, so they run on claude (must be installed).
 # - claude: every phase runs on claude.
-# Clones the target repo into ./target_workspace from outputs/TARGET_INFO.json
-# if it is not there yet. See README_FOR_KOKESHI.md.
+# Clones/switches ./target_workspace to the commit in <output-dir>/TARGET_INFO.json
+# (via gh for GitHub repos when logged in, else git). See README_FOR_KOKESHI.md.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -99,18 +99,12 @@ if [ "$RUNNER" != "claude" ] && ! command -v rg >/dev/null 2>&1; then
 fi
 
 # --- Target checkout ---------------------------------------------------------
-if [ ! -d target_workspace/.git ]; then
-  read -r REPO COMMIT < <(uv run python3 -c '
-import json, os
-t = json.load(open(os.path.join(os.environ["SPECA_OUTPUT_DIR"], "TARGET_INFO.json")))
-print(t["target_repo"], t["target_commit"])
-')
-  echo "==> Cloning $REPO @ $COMMIT into target_workspace/"
-  git clone "$REPO" target_workspace
-  git -C target_workspace checkout --quiet "$COMMIT"
-else
-  echo "==> target_workspace/ already exists ($(git -C target_workspace rev-parse --short HEAD)); not re-cloning"
-fi
+# Clone (or switch) target_workspace/ to TARGET_INFO.json's target_commit.
+# GitHub repos go through `gh` when it is logged in (SPECA_TARGET_VIA=gh|git in
+# .env or the shell forces one), otherwise plain git.
+echo "==> Preparing target_workspace/ from $OUT/TARGET_INFO.json"
+SPECA_ENV_FILE="$ENV_FILE" uv run python3 scripts/target_setup.py checkout --output-dir "$OUT" \
+  || die "could not prepare target_workspace/ (see the error above)"
 
 run() { uv run python3 scripts/run_phase.py --env-file "$ENV_FILE" "$@"; }
 

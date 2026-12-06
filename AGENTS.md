@@ -61,7 +61,8 @@ the user asks.
 
 - `$audit-target-setup <repo-url> [ref=...] [output-dir=...]`
   (`.agents/skills/audit-target-setup/SKILL.md`, mirrored in `.claude/skills/`):
-  pins the ref to a commit, clones `target_workspace/`, and writes
+  uses the `gh` CLI (gh repo view / gh api / gh repo clone) to pin the ref to
+  a commit and clone `target_workspace/`, and writes
   `<OUT>/TARGET_INFO.json` + `<OUT>/BUG_BOUNTY_SCOPE.json` (scope focused on
   what the design docs cover). Deterministic parts live in
   `scripts/target_setup.py` (`inspect`, `check-scope`); never hand-edit the

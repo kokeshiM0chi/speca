@@ -138,29 +138,38 @@ cat internal_specs/_FETCH_MANIFEST.json | head -40
 codex
 ```
 
-```text
-$audit-target-setup <リポジトリのURL> ref=<タグ・ブランチ・コミット> output-dir=outputs-trial
+事前に、`gh` で GitHub（会社の GitHub Enterprise ならそのホスト）にログインしておきます。スキルは GitHub へのアクセス（リポジトリ情報・タグの一覧・コミットの解決・clone）をすべて `gh` で行います。
+
+```bash
+gh auth status                                   # github.com
+gh auth status --hostname github.example.com     # GitHub Enterprise の場合
+# ログインしていなければ: gh auth login --hostname <ホスト>
 ```
 
-- `<リポジトリのURL>`：このパソコンで `git clone` できる URL（例：`git@github.example.com:company/payment-service.git`）。
-- `ref=`：監査するタグ・ブランチ・コミット。省略するとスキルが確認します。再現性のため、リリースタグの指定がおすすめです。
+```text
+$audit-target-setup <リポジトリ> ref=<タグ・ブランチ・コミット> output-dir=outputs-trial
+```
+
+- `<リポジトリ>`：GitHub の URL（`https://github.example.com/company/payment-api`、`git@github.example.com:company/payment-api.git`）または `company/payment-api`。GitHub Enterprise の場合は、ホストが分かるよう URL で指定してください。
+- `ref=`：監査するタグ・ブランチ・コミット。省略すると、スキルが `gh` で既定のブランチと最近のリリース・タグを表示して確認します。再現性のため、リリースタグの指定がおすすめです。
 - `output-dir=`：結果の出力先。Q7・Q8 で `run_kokeshi.sh` に渡す `--output-dir` と**同じ値**にします（省略すると `.env` の `SPECA_OUTPUT_DIR`、それも無ければ `outputs`）。
 
 スキルは次の順で進みます。
 
-1. 指定した ref を**コミット SHA に固定**し、リポジトリを `target_workspace/` に clone する（言語とフォルダ構成も集計する）
-2. 設計書を読み、該当するコードの場所を探す
-3. 次の内容を提示する → **確認して、必要なら修正を指示する**
+1. `gh auth status` でログインを確認し、`gh repo view` でリポジトリの説明・言語・既定のブランチを取得する
+2. 指定した ref を `gh api` で**コミット SHA に固定**し、`gh repo clone` で `target_workspace/` に clone する（言語とフォルダ構成も集計する）
+3. 設計書を読み、該当するコードの場所を探す
+4. 次の内容を提示する → **確認して、必要なら修正を指示する**
    - 監査対象：リポジトリ、ref、コミット、言語
    - 監査範囲：対象にするフォルダ（それぞれ、どの設計書に対応するか）と、対象外にするフォルダ（テスト・ドキュメント・外部ライブラリなど）
    - 重大度の定義：CRITICAL / HIGH / MEDIUM / LOW
    - 信頼の前提：たとえば「管理画面は社内ネットワークからしかアクセスできない」など
-4. 2つのファイルを出力先に書き出し、監査範囲のパスが実在するかを検証する
-5. 次に実行するコマンドを表示する
+5. 2つのファイルを出力先に書き出し、監査範囲のパスが実在するかを検証する
+6. 次に実行するコマンドを表示する
 
 > **信頼の前提は慎重に確認してください。** 04 では、ここに書いた前提を破らないと成立しない検出結果を「誤検知」として落とします。前提を広く書きすぎると、本物の脆弱性も落ちてしまいます。スキルは、設計書に書かれているかユーザーが認めた前提だけを入れるようにしています。
 
-clone に失敗する場合は、まずターミナルで `git clone <リポジトリのURL>` が通るか（SSH キー・社内の認証・VPN）を確認してください。手で書く場合の書き方は [4. 監査対象の設定ファイルを用意する](#4-監査対象の設定ファイルを用意する) にあります。
+clone に失敗する場合は、まずターミナルで `gh repo clone <リポジトリ>` が通るか確認してください。組織で SSO を使っている場合は `gh auth refresh -h <ホスト> -s repo` で権限を付け直し、`gh` の git プロトコルが SSH（`gh config get git_protocol -h <ホスト>`）なら SSH キーの登録も必要です。`run_kokeshi.sh` が監査対象を clone し直すときも、同じく `gh` を使います（`.env` の `SPECA_TARGET_VIA=git` で git に切り替え可能）。手で書く場合の書き方は [4. 監査対象の設定ファイルを用意する](#4-監査対象の設定ファイルを用意する) にあります。
 
 ### Q7. まず数件で試す（おすすめ）
 
@@ -227,6 +236,7 @@ bash scripts/run_kokeshi.sh --force                # --force を付けて監査�
 | git | リポジトリの取得 | `git --version` |
 | [uv](https://docs.astral.sh/uv/) | Python 環境 | `uv --version` |
 | Codex CLI | 設計書の取得（スキルの実行）、リポジトリの操作 | `codex --version` |
+| GitHub CLI（`gh`） | 監査対象リポジトリの情報取得と clone（`gh auth login` 済みであること） | `gh auth status` |
 | ripgrep | 監査中のコード検索 | `rg --version` |
 | **OpenAI API キー** | 監査パイプライン（01b〜04）の実行 | — |
 
@@ -523,6 +533,8 @@ uv run python3 scripts/run_phase.py --phase 03 04 --force   # 03 と 04 だけ�
 | ログに `api_error` の `400` | ログに出ているエラーの内容を確認する（モデル名や推論の深さの指定が正しいか） |
 | `response incomplete (max_output_tokens)` | `.env` の `SPECA_API_MAX_TOKENS` を上げる（例：`65536`） |
 | `02c(graph): SPECA_TARGET_WORKSPACE not set/found` | `target_workspace/` が存在するか、`uv sync --extra graph-02c` を済ませたか確認する |
+| `gh is not installed or not logged in to <ホスト>` | `gh auth login --hostname <ホスト>` でログインする |
+| `ref '...' not found` | タグ・ブランチ名を確認する（`gh release list --repo <リポジトリ>`、`gh api repos/<OWNER>/<NAME>/branches --jq '.[].name'`） |
 | Codex でスキルが出てこない | このリポジトリのフォルダで `codex` を起動しているか確認し、Codex を起動し直す |
 | スキルが「MCP が無い」と言う | `codex mcp list` で社内 MCP が登録されているか確認する |
 | スキルが別の MCP を使おうとする | `server=<名前>` で `~/.codex/config.toml` の名前を指定する |

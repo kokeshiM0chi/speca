@@ -161,3 +161,118 @@ def test_check_scope(origin, tmp_path, capsys):
     assert any("program_name" in e for e in errs)
     assert any("in_scope" in e for e in errs)
     assert any("severity_classification" in e for e in errs)
+
+
+# ---------------------------------------------------------------------------
+# gh access (GitHub via `gh auth login`)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("repo,expected", [
+    ("acme/payment-api", ("github.com", "acme", "payment-api")),
+    ("acme/payment-api.git", ("github.com", "acme", "payment-api")),
+    ("https://github.com/acme/payment-api", ("github.com", "acme", "payment-api")),
+    ("https://github.example.com/acme/payment-api.git", ("github.example.com", "acme", "payment-api")),
+    ("git@github.example.com:acme/payment-api.git", ("github.example.com", "acme", "payment-api")),
+    ("ssh://git@github.com/acme/payment-api.git", ("github.com", "acme", "payment-api")),
+])
+def test_parse_github(repo, expected, monkeypatch):
+    monkeypatch.delenv("GH_HOST", raising=False)
+    assert ts.parse_github(repo) == expected
+
+
+def test_parse_github_rejects_local_paths():
+    assert ts.parse_github("/tmp/x/origin") is None
+    assert ts.parse_github("./repo") is None
+
+
+def test_shorthand_uses_gh_host(monkeypatch):
+    monkeypatch.setenv("GH_HOST", "github.example.com")
+    assert ts.parse_github("acme/api")[0] == "github.example.com"
+
+
+def test_choose_via(monkeypatch):
+    monkeypatch.setattr(ts, "gh_logged_in", lambda host: host == "github.com")
+    assert ts.choose_via("acme/api") == "gh"
+    assert ts.choose_via("https://github.com/acme/api") == "gh"
+    assert ts.choose_via("https://github.example.com/acme/api") == "git"  # gh not logged in there
+    assert ts.choose_via("/tmp/local/repo") == "git"
+    assert ts.choose_via("https://github.com/acme/api", "git") == "git"
+    with pytest.raises(RuntimeError, match="gh auth login"):
+        ts.choose_via("https://github.example.com/acme/api", "gh")
+    with pytest.raises(RuntimeError, match="not a GitHub"):
+        ts.choose_via("/tmp/local/repo", "gh")
+    monkeypatch.setattr(ts, "gh_logged_in", lambda host: False)
+    with pytest.raises(RuntimeError, match="shorthand"):
+        ts.choose_via("acme/api")
+
+
+class FakeGh:
+    """Stand-in for `gh api` with a tiny GitHub."""
+
+    def __init__(self):
+        self.calls = []
+        self.default_branch = "main"
+        self.commits = {"main": "a" * 40, "v1.2.0": "b" * 40, "release%2F1.x": "c" * 40,
+                        "abc1234": "abc1234" + "0" * 33}
+        self.tags = {"v1.2.0"}
+
+    def __call__(self, *args, host=None):
+        self.calls.append((args, host))
+        assert args[0] == "api" and args[1] == "--hostname"
+        path = args[3]
+        if path == "repos/acme/api":
+            return self.default_branch + "\n"
+        if path.startswith("repos/acme/api/commits/"):
+            ref = path.rsplit("/", 1)[1]
+            if ref in self.commits:
+                return self.commits[ref] + "\n"
+            raise RuntimeError("HTTP 422: No commit found")
+        if path.startswith("repos/acme/api/git/ref/tags/"):
+            if path.split("tags/", 1)[1] in self.tags:
+                return "refs/tags/x\n"
+            raise RuntimeError("HTTP 404")
+        raise AssertionError(path)
+
+
+def test_gh_resolve_ref(monkeypatch):
+    fake = FakeGh()
+    monkeypatch.setattr(ts, "_gh", fake)
+    repo = "https://github.example.com/acme/api"
+    assert ts.resolve_ref(repo, None, "gh") == {"type": "branch", "label": "main", "commit": "a" * 40}
+    assert ts.resolve_ref(repo, "v1.2.0", "gh") == {"type": "tag", "label": "v1.2.0", "commit": "b" * 40}
+    assert ts.resolve_ref(repo, "release/1.x", "gh")["type"] == "branch"  # slash is URL-encoded
+    assert ts.resolve_ref(repo, "abc1234", "gh")["type"] == "commit"
+    with pytest.raises(RuntimeError, match="not found"):
+        ts.resolve_ref(repo, "nope", "gh")
+    assert all(host == "github.example.com" for _, host in fake.calls)
+
+
+def test_gh_clone_path(origin, tmp_path, monkeypatch):
+    """`gh repo clone` is used for the clone; checkout/rev-parse stay on git."""
+    seen = []
+
+    def fake_gh(*args, host=None):
+        seen.append(args)
+        assert args[:2] == ("repo", "clone") and "--no-checkout" in args
+        # Simulate gh cloning: do the real clone from the local fixture.
+        subprocess.run(["git", "clone", "--quiet", "--no-checkout", origin["path"], args[3]], check=True)
+        return ""
+
+    monkeypatch.setattr(ts, "_gh", fake_gh)
+    head = ts.ensure_workspace("acme/api", origin["first"], tmp_path / "ws", via="gh")
+    assert head == origin["first"] and seen and seen[0][2] == "acme/api"
+
+
+def test_checkout_subcommand(origin, tmp_path, capsys):
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "TARGET_INFO.json").write_text(json.dumps(
+        {"target_repo": origin["path"], "target_commit": origin["first"]}))
+    ws = tmp_path / "ws"
+    assert ts.main(["checkout", "--output-dir", str(out), "--workspace", str(ws)]) == 0
+    assert json.loads(capsys.readouterr().out)["commit"] == origin["first"]
+    # switch commit when TARGET_INFO changes
+    (out / "TARGET_INFO.json").write_text(json.dumps(
+        {"target_repo": origin["path"], "target_commit": origin["second"]}))
+    assert ts.main(["checkout", "--output-dir", str(out), "--workspace", str(ws)]) == 0
+    assert json.loads(capsys.readouterr().out)["commit"] == origin["second"]
