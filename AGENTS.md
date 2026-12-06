@@ -40,8 +40,9 @@ fetch docs → run → read results) is `README_FOR_KOKESHI.md`.
 uv sync --extra graph-02c                                   # dependencies
 uv run python3 -m pytest tests/ -v --tb=short               # tests
 uv run python3 scripts/run_phase.py --list-runtimes         # check codex is [OK]
-bash scripts/run_kokeshi.sh --workers 4                     # full pipeline 01a -> 04
-bash scripts/run_kokeshi.sh --workers 4 --force             # after docs changed
+bash scripts/run_kokeshi.sh                                 # full pipeline 01a -> 04
+bash scripts/run_kokeshi.sh --force                         # after docs changed
+bash scripts/run_kokeshi.sh --max-concurrent 2              # fewer parallel API calls (default 8; --workers only labels batches)
 bash scripts/run_kokeshi.sh --output-dir outputs-trial      # results elsewhere (or SPECA_OUTPUT_DIR)
 uv run python3 scripts/run_phase.py --phase 03 04 --force   # re-run some phases
 ```

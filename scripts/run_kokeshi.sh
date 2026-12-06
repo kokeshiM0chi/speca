@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run the full SPECA pipeline (01a -> 04) driven by .env.
 #
-#   bash scripts/run_kokeshi.sh [--output-dir DIR] [extra run_phase.py flags, e.g. --workers 4 --force]
+#   bash scripts/run_kokeshi.sh [--output-dir DIR] [extra run_phase.py flags, e.g. --max-concurrent 4 --force]
 #
 # Output directory: --output-dir DIR > SPECA_OUTPUT_DIR (shell / .env) > outputs.
 # TARGET_INFO.json and BUG_BOUNTY_SCOPE.json are read from that directory; if

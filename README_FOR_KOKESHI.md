@@ -173,7 +173,7 @@ $internal-spec-fetch <小さいサブフォルダのURL・パス> server=conflue
 実行します。
 
 ```bash
-bash scripts/run_kokeshi.sh --workers 1 --output-dir outputs-trial
+bash scripts/run_kokeshi.sh --max-concurrent 2 --output-dir outputs-trial
 ```
 
 `--output-dir outputs-trial` を付けると、試しの結果が本番の `outputs/` と混ざりません（以下の確認では `outputs/` を `outputs-trial/` に読み替えてください）。
@@ -198,7 +198,7 @@ bash scripts/run_kokeshi.sh --workers 1 --output-dir outputs-trial
 ### Q8. 監査を実行する（全件）
 
 ```bash
-bash scripts/run_kokeshi.sh --workers 4
+bash scripts/run_kokeshi.sh
 ```
 
 最初に表示される `01a (local): N documents from internal_specs` の一覧で、意図した設計書がそろっているか確認します。その後 01b〜04 が自動で進みます（すべて OpenAI API の gpt-6.1-sol で実行され、MCP は使いません）。
@@ -215,7 +215,7 @@ $internal-spec-fetch <ルートディレクトリ> server=confluence      # 取�
 ```
 
 ```bash
-bash scripts/run_kokeshi.sh --workers 4 --force                # --force を付けて監査し直す
+bash scripts/run_kokeshi.sh --force                # --force を付けて監査し直す
 ```
 
 ---
@@ -418,7 +418,7 @@ cat internal_specs/_FETCH_MANIFEST.json          # 取得元と版の記録
 ## 7. 監査を実行する
 
 ```bash
-bash scripts/run_kokeshi.sh --workers 4
+bash scripts/run_kokeshi.sh
 ```
 
 スクリプトは次の順で処理します。
@@ -445,8 +445,8 @@ bash scripts/run_kokeshi.sh --workers 4
 
 | 例 | 効果 |
 |---|---|
-| `--workers 4` | 各フェーズの並列ワーカー数 |
-| `--max-concurrent 16` | 同時に実行する API 呼び出しの上限 |
+| `--max-concurrent 8` | **同時に実行する API 呼び出しの上限**（既定 8）。試すときは `2` など小さく、OpenAI のレート制限（429 エラー）が出るときも小さくする。大きくすると速くなるが、同時に使うトークン量も増える |
+| `--workers 4` | 処理単位（バッチ）に付ける番号 `W0`〜`W3` の数で、ログやファイル名に使われるだけ。**同時実行数は変わらない**（既定 4。指定不要） |
 | `--force` | 途中結果を無視して最初からやり直す |
 | `--output-dir <フォルダ>` | 結果の出力先を指定する（既定は `outputs`）。詳しくは下の「出力先を指定する」 |
 
@@ -457,8 +457,8 @@ bash scripts/run_kokeshi.sh --workers 4
 結果は既定で `outputs/` に出力されます。別のフォルダに出したい場合は、`--output-dir` で指定します。
 
 ```bash
-bash scripts/run_kokeshi.sh --workers 4 --output-dir outputs-trial          # リポジトリ内
-bash scripts/run_kokeshi.sh --workers 4 --output-dir /data/speca/payment    # リポジトリの外
+bash scripts/run_kokeshi.sh --output-dir outputs-trial          # リポジトリ内
+bash scripts/run_kokeshi.sh --output-dir /data/speca/payment    # リポジトリの外
 ```
 
 毎回同じ場所に出すなら、`.env` に書いておくこともできます（`--output-dir` を付けた場合はそちらが優先）。
@@ -500,13 +500,13 @@ SPECA_OUTPUT_DIR=/data/speca/payment
 手順 6 のスキルで取り直してから、**`--force` を付けて**監査を再実行します。付けないと、01b が処理済みの設計書を飛ばし、古い内容のまま監査が進みます。
 
 ```bash
-bash scripts/run_kokeshi.sh --workers 4 --force
+bash scripts/run_kokeshi.sh --force
 ```
 
 ## 10. フェーズを個別に実行する
 
 ```bash
-uv run python3 scripts/run_phase.py --phase 03 04 --force --workers 4   # 03 と 04 だけやり直す
+uv run python3 scripts/run_phase.py --phase 03 04 --force   # 03 と 04 だけやり直す
 ```
 
 `.env` は自動で読み込まれます。設定値の優先順位は **コマンドラインのフラグ > シェルで export した値 > `.env`** です。

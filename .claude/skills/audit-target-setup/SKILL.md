@@ -163,7 +163,7 @@ Tell the user:
 - the two files written (paths) and the pinned commit;
 - that `target_workspace/` is ready (run_kokeshi.sh will reuse it);
 - the next command, with the same output directory:
-  `bash scripts/run_kokeshi.sh --workers 1 --output-dir <OUT>`
+  `bash scripts/run_kokeshi.sh --max-concurrent 2 --output-dir <OUT>`
   (or without `--output-dir` when `<OUT>` is `outputs`);
 - if the target or commit changed for an output directory that already has
   results, the run needs `--force`.

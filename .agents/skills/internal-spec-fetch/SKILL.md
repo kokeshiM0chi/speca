@@ -137,7 +137,7 @@ the saved file bytes (e.g. `shasum -a 256`).
 2. Report:
    - counts of new / updated / unchanged / not_markdown / failed documents and
      stale local files;
-   - the next command: `bash scripts/run_kokeshi.sh --workers 4`, and, if any
+   - the next command: `bash scripts/run_kokeshi.sh`, and, if any
      document was updated or deleted since a previous run, that it must be run
      with `--force` (Phase 01b resumes by URL and would otherwise keep the old
      extraction);
