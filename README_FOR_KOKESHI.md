@@ -516,7 +516,7 @@ uv run python3 scripts/run_phase.py --phase 03 04 --force   # 03 と 04 だけ�
 | 症状 | 対処 |
 |---|---|
 | `ERROR: .env not found` | `cp .env.example .env` で作る |
-| `ERROR: outputs/TARGET_INFO.json not found` | 手順 4 のファイルを作る |
+| `ERROR: <出力先>/TARGET_INFO.json not found` | `$audit-target-setup` の `output-dir=` と `run_kokeshi.sh` の `--output-dir` がそろっているか確認する（ほかの `outputs*/` で見つかれば、エラーに正しいコマンドが表示される）。どこにも無ければ、スキルで提示された内容に OK と答えて書き出しまで進める |
 | `ERROR: 01a local mode: ... is not a directory` | 手順 6 で設計書を取得したか、`SPECA_LOCAL_SPEC_DIR` のパスが正しいか確認する |
 | `--list-runtimes` で codex が `[..]` のまま | `.env` の `OPENAI_API_KEY` が空になっていないか確認する |
 | ログ（`outputs/logs/`）に `api_error` の `401` | API キーが間違っている、または無効 |

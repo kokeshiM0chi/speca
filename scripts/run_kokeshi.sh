@@ -62,7 +62,22 @@ for f in TARGET_INFO.json BUG_BOUNTY_SCOPE.json; do
       cp "outputs/$f" "$OUT/$f"
       echo "    copied outputs/$f -> $OUT/$f"
     else
-      die "$OUT/$f not found (see README_FOR_KOKESHI.md)"
+      found=""
+      for d in outputs*/; do
+        d="${d%/}"
+        [ "$d" != "$OUT" ] && [ -f "$d/$f" ] && found="$found $d"
+      done
+      if [ -n "$found" ]; then
+        first="${found# }"; first="${first%% *}"
+        die "$OUT/$f not found, but it exists in:$found
+       Run with the same output directory the audit-target-setup skill used, e.g.:
+         bash scripts/run_kokeshi.sh --output-dir $first $*"
+      fi
+      die "$OUT/$f not found.
+       Create it with the audit-target-setup skill (in Codex:
+         \$audit-target-setup <repository-url> output-dir=$OUT )
+       and answer OK when it shows the proposed scope — files are written only after that.
+       See README_FOR_KOKESHI.md (Quick start Q6)."
     fi
   fi
 done
