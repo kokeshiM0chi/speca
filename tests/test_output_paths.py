@@ -77,3 +77,44 @@ def test_backward_compatibility():
     finally:
         if env_backup is not None:
             os.environ["SPECA_OUTPUT_DIR"] = env_backup
+
+
+# ---------------------------------------------------------------------------
+# localize_output_paths: worker prompts follow --output-dir / SPECA_OUTPUT_DIR
+# ---------------------------------------------------------------------------
+
+def test_localize_output_paths_default_is_noop(monkeypatch):
+    from scripts.orchestrator.paths import localize_output_paths
+
+    monkeypatch.delenv("SPECA_OUTPUT_DIR", raising=False)
+    text = "Read `outputs/TARGET_INFO.json`"
+    assert localize_output_paths(text) == text
+    monkeypatch.setenv("SPECA_OUTPUT_DIR", "outputs/")
+    assert localize_output_paths(text) == text
+
+
+def test_localize_output_paths_rewrites_prefix_only(monkeypatch):
+    from scripts.orchestrator.paths import localize_output_paths
+
+    monkeypatch.setenv("SPECA_OUTPUT_DIR", "/data/runs/trial1/")
+    out = localize_output_paths(
+        "Read outputs/TARGET_INFO.json and `outputs/BUG_BOUNTY_SCOPE.json`; "
+        "keep my_outputs/x, inputs/outputs/y and ./outputs/z"
+    )
+    assert "/data/runs/trial1/TARGET_INFO.json" in out
+    assert "`/data/runs/trial1/BUG_BOUNTY_SCOPE.json`" in out
+    assert "my_outputs/x" in out and "inputs/outputs/y" in out and "./outputs/z" in out
+
+
+def test_api_runner_prompt_uses_output_dir(monkeypatch, tmp_path):
+    import asyncio
+
+    from scripts.orchestrator.api_runner import CodexAPIRunner
+    from scripts.orchestrator.config import get_phase_config
+
+    monkeypatch.setenv("SPECA_OUTPUT_DIR", str(tmp_path / "run1"))
+    monkeypatch.setenv("SPECA_PROMPT_CACHE", "0")
+    runner = CodexAPIRunner(get_phase_config("04"), asyncio.Semaphore(1))
+    prompt = runner._build_prompt(queue_file="q.json")
+    assert f"{(tmp_path / 'run1').as_posix()}/TARGET_INFO.json" in prompt
+    assert "outputs/TARGET_INFO.json" not in prompt

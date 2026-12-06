@@ -74,7 +74,7 @@ Phases 01e, 02c, 03, and 04 use **inlined prompts** (no skill fork) — all anal
 
 ### Codex-only operation (branch `kokeshi-for-ly`)
 
-With `ORCHESTRATOR_RUNNER=codex` and `SPECA_LOCAL_SPEC_DIR` set, every phase runs without Claude: 01a local mode uses no LLM, and 01b uses `PhaseConfig.api_prompt_path` (`prompts/01b_extract_worker_api.md`, inlined subgraph-extractor skill, Read/Write only). `APIRunner` honors `output_mode="directory"` (writes to `outputs/graphs/batch_w*b*_*`, parses the final-message JSON envelope). `scripts/run_kokeshi.sh` picks the phase/runtime split from `.env`. Codex reads `AGENTS.md`.
+With `ORCHESTRATOR_RUNNER=codex` and `SPECA_LOCAL_SPEC_DIR` set, every phase runs without Claude: 01a local mode uses no LLM, and 01b uses `PhaseConfig.api_prompt_path` (`prompts/01b_extract_worker_api.md`, inlined subgraph-extractor skill, Read/Write only). `APIRunner` honors `output_mode="directory"` (writes to `outputs/graphs/batch_w*b*_*`, parses the final-message JSON envelope). `scripts/run_kokeshi.sh` picks the phase/runtime split from `.env`. Codex reads `AGENTS.md`. Output root: `--output-dir` / `SPECA_OUTPUT_DIR`; all runners pass worker prompts through `paths.localize_output_paths()`, which rewrites literal `outputs/` references (e.g. `outputs/TARGET_INFO.json`) to the active output root.
 
 ### Data Flow Convention
 

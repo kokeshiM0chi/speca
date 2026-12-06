@@ -155,8 +155,10 @@ SPECA_LOCAL_SPEC_INCLUDE=design/auth.md,requirements/login.md
 実行します。
 
 ```bash
-bash scripts/run_kokeshi.sh --workers 1
+bash scripts/run_kokeshi.sh --workers 1 --output-dir outputs-trial
 ```
+
+`--output-dir outputs-trial` を付けると、試しの結果が本番の `outputs/` と混ざりません（以下の確認では `outputs/` を `outputs-trial/` に読み替えてください）。
 
 試したあとに確認すること：
 
@@ -172,7 +174,7 @@ bash scripts/run_kokeshi.sh --workers 1
 
 問題が無ければ全件に広げます。方法A なら広いルートでスキルを実行し直し、方法B なら `.env` の `SPECA_LOCAL_SPEC_INCLUDE` の行を消してから、Q8 に進みます。
 
-- 試した結果に問題が無ければ、そのまま Q8 のコマンドで実行します。試した2件の結果は再利用され、残りの設計書だけが追加で処理されます。
+- Q8 のコマンドは出力先を指定しないので、本番の結果は `outputs/` に一から作られます（試しの結果は `outputs-trial/` に残ります）。試しと同じ `--output-dir outputs-trial` を付けて実行すると、試した2件の結果を再利用し、残りの設計書だけを追加で処理します。
 - 試したあと設定（モデル、推論の深さ、`BUG_BOUNTY_SCOPE.json` など）を変えた場合は、`--force` を付けて最初からやり直します。
 
 ### Q8. 監査を実行する（全件）
@@ -428,8 +430,29 @@ bash scripts/run_kokeshi.sh --workers 4
 | `--workers 4` | 各フェーズの並列ワーカー数 |
 | `--max-concurrent 16` | 同時に実行する API 呼び出しの上限 |
 | `--force` | 途中結果を無視して最初からやり直す |
+| `--output-dir <フォルダ>` | 結果の出力先を指定する（既定は `outputs`）。詳しくは下の「出力先を指定する」 |
 
 途中で止まっても、同じコマンドをもう一度実行すれば、処理済みの項目は飛ばして続きから再開します。
+
+### 出力先を指定する
+
+結果は既定で `outputs/` に出力されます。別のフォルダに出したい場合は、`--output-dir` で指定します。
+
+```bash
+bash scripts/run_kokeshi.sh --workers 4 --output-dir outputs-trial          # リポジトリ内
+bash scripts/run_kokeshi.sh --workers 4 --output-dir /data/speca/payment    # リポジトリの外
+```
+
+毎回同じ場所に出すなら、`.env` に書いておくこともできます（`--output-dir` を付けた場合はそちらが優先）。
+
+```bash
+SPECA_OUTPUT_DIR=/data/speca/payment
+```
+
+- **出力先ごとに、結果は独立しています。** 試しの実行と本番の実行を別のフォルダに分ければ、互いの途中結果が混ざりません。続きから再開するときは、同じ出力先を指定してください。
+- **`TARGET_INFO.json` と `BUG_BOUNTY_SCOPE.json` は出力先のフォルダから読みます。** 出力先に無く `outputs/` にある場合は、自動でコピーされます。出力先ごとに監査対象や範囲を変えたい場合は、出力先のフォルダにあるファイルを書き換えます。
+- **リポジトリの中に出力する場合は、`outputs-` で始まる名前にしてください**（例：`outputs-trial`、`outputs-payment`）。この名前は `.gitignore` 済みです。それ以外の名前でリポジトリ内に出力すると、git の対象外になっていない旨の警告が出ます（監査結果には設計書由来の内容が含まれるため）。
+- 監査対象のコード（`target_workspace/`）と設計書（`internal_specs/`）の置き場所は、出力先を変えても変わりません。
 
 ## 8. 結果を見る
 

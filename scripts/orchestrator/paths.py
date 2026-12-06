@@ -8,7 +8,12 @@ compatibility.
 """
 
 import os
+import re
 from pathlib import Path
+
+# "outputs/" as a path prefix in prompt text — not part of a longer path
+# component such as "my_outputs/" or "inputs/outputs/".
+_OUTPUTS_PREFIX_RE = re.compile(r"(?<![\w./-])outputs/")
 
 
 def get_output_root() -> Path:
@@ -18,6 +23,20 @@ def get_output_root() -> Path:
     to set its own ``SPECA_OUTPUT_DIR``.
     """
     return Path(os.environ.get("SPECA_OUTPUT_DIR", "outputs"))
+
+
+def localize_output_paths(text: str) -> str:
+    """Point ``outputs/...`` paths in a prompt template at the output root.
+
+    Worker prompts reference fixed files such as ``outputs/TARGET_INFO.json``.
+    When ``SPECA_OUTPUT_DIR`` / ``--output-dir`` moves the output root, those
+    references must move with it or the model reads the wrong (or a missing)
+    file. No-op for the default root.
+    """
+    root = get_output_root().as_posix().rstrip("/")
+    if root in ("", "outputs"):
+        return text
+    return _OUTPUTS_PREFIX_RE.sub(lambda _m: f"{root}/", text)
 
 
 def get_core_root() -> Path:

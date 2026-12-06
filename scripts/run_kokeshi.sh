@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 # Run the full SPECA pipeline (01a -> 04) driven by .env.
 #
-#   bash scripts/run_kokeshi.sh [extra run_phase.py flags, e.g. --workers 4 --force]
+#   bash scripts/run_kokeshi.sh [--output-dir DIR] [extra run_phase.py flags, e.g. --workers 4 --force]
+#
+# Output directory: --output-dir DIR > SPECA_OUTPUT_DIR (shell / .env) > outputs.
+# TARGET_INFO.json and BUG_BOUNTY_SCOPE.json are read from that directory; if
+# they are missing there but present in outputs/, they are copied over.
 #
 # Runtime selection (ORCHESTRATOR_RUNNER in .env, default here: codex):
 # - codex / other API runtimes + SPECA_LOCAL_SPEC_DIR (internal design docs):
@@ -20,22 +24,58 @@ ENV_FILE="${SPECA_ENV_FILE:-.env}"
 die() { echo "ERROR: $*" >&2; exit 1; }
 
 [ -f "$ENV_FILE" ] || die "$ENV_FILE not found. Run: cp .env.example .env  (then edit it)"
-[ -f outputs/TARGET_INFO.json ] || die "outputs/TARGET_INFO.json not found (see README_FOR_KOKESHI.md)"
-[ -f outputs/BUG_BOUNTY_SCOPE.json ] || die "outputs/BUG_BOUNTY_SCOPE.json not found (see README_FOR_KOKESHI.md)"
+
+# --output-dir DIR / --output-dir=DIR (also forwarded to run_phase.py as-is).
+OUT_FLAG=""
+prev=""
+for a in "$@"; do
+  case "$a" in
+    --output-dir=*) OUT_FLAG="${a#--output-dir=}" ;;
+  esac
+  [ "$prev" = "--output-dir" ] && OUT_FLAG="$a"
+  prev="$a"
+done
+[ "$prev" = "--output-dir" ] && die "--output-dir needs a directory"
 
 # Resolve settings the same way run_phase.py will (shell env > .env file).
-read -r RUNNER LOCAL_DIR < <(uv run python3 - "$ENV_FILE" <<'PY'
+{ read -r RUNNER; read -r LOCAL_DIR; read -r OUT_ENV; } < <(uv run python3 - "$ENV_FILE" <<'PY'
 import os, sys
 from pathlib import Path
 sys.path.insert(0, "scripts")
 from orchestrator.envfile import load_env_file
 load_env_file(Path(sys.argv[1]))
-print(os.environ.get("ORCHESTRATOR_RUNNER", "").strip() or "codex",
-      os.environ.get("SPECA_LOCAL_SPEC_DIR", "").strip() or "-")
+print(os.environ.get("ORCHESTRATOR_RUNNER", "").strip() or "codex")
+print(os.environ.get("SPECA_LOCAL_SPEC_DIR", "").strip())
+print(os.environ.get("SPECA_OUTPUT_DIR", "").strip())
 PY
 )
-[ "$LOCAL_DIR" = "-" ] && LOCAL_DIR=""
 export ORCHESTRATOR_RUNNER="$RUNNER"
+OUT="${OUT_FLAG:-${OUT_ENV:-outputs}}"
+OUT="${OUT%/}"
+export SPECA_OUTPUT_DIR="$OUT"
+mkdir -p "$OUT"
+echo "==> Output directory: $OUT"
+
+for f in TARGET_INFO.json BUG_BOUNTY_SCOPE.json; do
+  if [ ! -f "$OUT/$f" ]; then
+    if [ "$OUT" != "outputs" ] && [ -f "outputs/$f" ]; then
+      cp "outputs/$f" "$OUT/$f"
+      echo "    copied outputs/$f -> $OUT/$f"
+    else
+      die "$OUT/$f not found (see README_FOR_KOKESHI.md)"
+    fi
+  fi
+done
+
+# Internal-doc-derived results must never be committed.
+if git check-ignore -q --no-index "$OUT/x" 2>/dev/null; then :; else
+  case "$(cd "$OUT" && pwd -P)/" in
+    "$(pwd -P)"/*)
+      echo "WARNING: $OUT is inside this repository and not git-ignored." >&2
+      echo "         Results contain content derived from internal documents —" >&2
+      echo "         add '$OUT/' to .gitignore or use a directory outside the repo." >&2 ;;
+  esac
+fi
 
 if [ "$RUNNER" != "claude" ] && ! command -v rg >/dev/null 2>&1; then
   echo "WARNING: ripgrep (rg) not found. The $RUNNER runtime's Grep tool falls back to" >&2
@@ -46,8 +86,8 @@ fi
 # --- Target checkout ---------------------------------------------------------
 if [ ! -d target_workspace/.git ]; then
   read -r REPO COMMIT < <(uv run python3 -c '
-import json
-t = json.load(open("outputs/TARGET_INFO.json"))
+import json, os
+t = json.load(open(os.path.join(os.environ["SPECA_OUTPUT_DIR"], "TARGET_INFO.json")))
 print(t["target_repo"], t["target_commit"])
 ')
   echo "==> Cloning $REPO @ $COMMIT into target_workspace/"
@@ -77,4 +117,4 @@ else
   run --phase 01e 02c 03 04 --runtime "$RUNNER" "$@"
 fi
 
-echo "==> Done. Results: outputs/04_PARTIAL_*.json"
+echo "==> Done. Results: $OUT/04_PARTIAL_*.json"

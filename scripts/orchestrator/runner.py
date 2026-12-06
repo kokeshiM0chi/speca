@@ -35,7 +35,7 @@ _CLAUDE_BIN = (
 
 from .config import PhaseConfig
 from .json_events import get_active_emitter
-from .paths import get_core_root, get_output_root, resolve_core_asset
+from .paths import get_core_root, get_output_root, localize_output_paths, resolve_core_asset
 from .watchdog import (
     LogWatcher,
     LogWatcherConfig,
@@ -849,7 +849,7 @@ class ClaudeRunner:
     def _build_prompt(self, **kwargs) -> str:
         """Build the prompt content with arguments."""
         with open(resolve_core_asset(self.config.prompt_path), encoding="utf-8") as f:
-            prompt_content = f.read()
+            prompt_content = localize_output_paths(f.read())
 
         def _quote(v: Any) -> str:
             s = str(v)

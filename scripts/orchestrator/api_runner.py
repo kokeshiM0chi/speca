@@ -35,7 +35,7 @@ from typing import Any
 import httpx
 
 from .config import PhaseConfig
-from .paths import get_output_root, resolve_core_asset
+from .paths import get_output_root, localize_output_paths, resolve_core_asset
 from .runner import CircuitBreaker, CircuitBreakerTripped, MaxTurnsExhausted
 from .watchdog import CostTracker, BudgetExceeded
 
@@ -1010,7 +1010,7 @@ class APIRunner:
         """
         prompt_path = self.config.api_prompt_path or self.config.prompt_path
         with open(resolve_core_asset(prompt_path), encoding="utf-8") as f:
-            template_body = f.read()
+            template_body = localize_output_paths(f.read())
 
         def _quote(v: Any) -> str:
             s = str(v)
