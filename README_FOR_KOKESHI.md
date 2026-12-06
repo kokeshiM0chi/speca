@@ -43,9 +43,30 @@ uv sync --extra graph-02c       # Python 依存（02c の graph モード用 Tre
 brew install ripgrep            # macOS の場合。Linux は apt install ripgrep など
 ```
 
-## 3. 社内システムの MCP を Codex に登録する（最初の1回だけ）
+## 3. 社内システムの MCP を確認する
 
-設計書がある社内システム（Confluence、Notion、Google Drive、ファイルサーバなど）の MCP サーバーを Codex に登録します。起動コマンドや必要なトークンは MCP サーバーごとに違うので、そのサーバーの説明を見てください。
+**SPECA 側に MCP の設定を書く必要はありません**（`.env` にもこのリポジトリにも書きません）。MCP サーバーは Codex が `~/.codex/config.toml` の設定で起動・接続し、設計書を取得するスキル（手順 6）は、Codex が接続済みの MCP のツールをそのまま使います。
+
+```text
+~/.codex/config.toml
+[mcp_servers.confluence]   ← SPECA で使うのは、この「名前」（confluence）だけ
+command = "..."            ┐
+args = [...]               │ Codex が MCP サーバーを起動するための値。
+startup_timeout_sec = ...  │ SPECA は読まないので、会社で設定済みの値のままでよい
+tool_timeout_sec = ...     ┘
+```
+
+### 3-1. すでに `~/.codex/config.toml` に設定がある場合（会社のパソコンなど）
+追加の作業はありません。次の2点だけ確認します。
+
+```bash
+codex mcp list        # 設計書のあるシステムの MCP が表示され、使える状態か
+```
+
+1. 一覧に表示された **名前**（`[mcp_servers.<名前>]` の `<名前>`）を控えておく。手順 6 で、複数の MCP があるときに `server=<名前>` として指定します。
+2. Codex を起動して `/mcp` を開き、その MCP にエラーが出ていないことを確認する。
+
+### 3-2. まだ登録していない場合
 
 ```bash
 # 例1：ローカルで起動する MCP サーバー
@@ -57,16 +78,23 @@ codex mcp login confluence
 codex mcp list                  # 登録されているか確認
 ```
 
-細かい設定（トークンを環境変数で渡すなど）は `~/.codex/config.toml` に書きます。
+細かい設定は `~/.codex/config.toml` のサーバーの表 `[mcp_servers.<名前>]` の中に書きます。
 
 ```toml
 [mcp_servers.confluence]
 command = "npx"
 args = ["-y", "<MCPサーバーのパッケージ>"]
+startup_timeout_sec = 60          # 起動待ち（既定 10 秒）。社内プロキシ越しの npx は遅いので長めに
+tool_timeout_sec = 180            # ツール1回の待ち時間（既定 60 秒）。大きなページの取得用
+env_vars = ["CONFLUENCE_TOKEN"]   # トークンはシェルの環境変数から渡す（ファイルに直接書かない）
 
-[mcp_servers.confluence.env]
-CONFLUENCE_TOKEN = "xxxx"
+[mcp_servers.confluence.env]      # 値を直接渡す環境変数（値は文字列のみ）
+CONFLUENCE_BASE_URL = "https://example.atlassian.net/wiki"
 ```
+
+- タイムアウトは必ず `[mcp_servers.<名前>]` の中に書きます（ファイルの先頭や `env` の中に書くと無視されるかエラーになる）。
+- HTTP の MCP サーバーなら `command` / `args` の代わりに `url = "https://..."` と `bearer_token_env_var = "<トークンの環境変数名>"` を書きます。
+- 編集後は Codex を起動し直し、`codex mcp list` で確認します。
 
 > MCP の設定は**このリポジトリには書きません**（トークンがリポジトリに残らないようにするため）。この MCP を使うのは設計書を取得するときだけで、監査パイプラインは使いません。
 
@@ -156,10 +184,17 @@ codex
 ```
 
 ```text
-$internal-spec-fetch <ルートディレクトリのパス・ID・URL>
+$internal-spec-fetch <ルートディレクトリのパス・ID・URL> [server=<MCPの名前>]
 ```
 
-例：`$internal-spec-fetch https://example.atlassian.net/wiki/spaces/PAY/pages/123456`、`$internal-spec-fetch /shared/design/payment`
+- `<ルートディレクトリ>`：取得したい設計書のフォルダ（またはページ）。書き方は MCP サーバーによって異なり、そのシステムでのパス・ID・URL のいずれかです。
+- `server=<MCPの名前>`：`~/.codex/config.toml` の `[mcp_servers.<名前>]` の名前。**MCP が複数登録されている場合に指定**します。省略すると、スキルが文書を読めそうな MCP を探し、候補が複数あれば確認を求めます。
+
+例：
+```text
+$internal-spec-fetch https://example.atlassian.net/wiki/spaces/PAY/pages/123456 server=confluence
+$internal-spec-fetch /shared/design/payment server=fileserver
+```
 
 `/skills` と入力すると、使えるスキルの一覧を確認できます。スキルを追加・更新した直後は、Codex を起動し直してください。
 
@@ -269,6 +304,8 @@ uv run python3 scripts/run_phase.py --phase 03 04 --force --workers 4   # 03 と
 | `02c(graph): SPECA_TARGET_WORKSPACE not set/found` | `target_workspace/` が存在するか、`uv sync --extra graph-02c` を済ませたか確認する |
 | Codex でスキルが出てこない | このリポジトリのフォルダで `codex` を起動しているか確認し、Codex を起動し直す |
 | スキルが「MCP が無い」と言う | `codex mcp list` で社内 MCP が登録されているか確認する |
+| スキルが別の MCP を使おうとする | `server=<名前>` で `~/.codex/config.toml` の名前を指定する |
+| MCP の起動やツール呼び出しがタイムアウトする | `~/.codex/config.toml` のそのサーバーの表で `startup_timeout_sec` / `tool_timeout_sec` を長くする |
 | 監査対象のコミットを変えたい | `TARGET_INFO.json` を書き換え、`rm -rf target_workspace` してから再実行する |
 
 ### 制限事項

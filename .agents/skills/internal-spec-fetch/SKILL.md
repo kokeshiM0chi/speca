@@ -1,6 +1,6 @@
 ---
 name: internal-spec-fetch
-description: Given a root directory in an internal document source reachable via MCP (Confluence / Notion / Google Drive / internal wiki or file server ...), recursively fetch every Markdown document under it and place them, with the same directory structure and unmodified content, into SPECA's local-spec directory (default internal_specs/), recording provenance in a fetch manifest. Prepares input for Phase 01a local mode (SPECA_LOCAL_SPEC_DIR). Use when the user wants to pull internal design docs / 設計書 / 要件定義書 into SPECA. Argument - the root directory (path, ID or URL in the source system).
+description: Given a root directory in an internal document source reachable via MCP (Confluence / Notion / Google Drive / internal wiki or file server ...), recursively fetch every Markdown document under it and place them, with the same directory structure and unmodified content, into SPECA's local-spec directory (default internal_specs/), recording provenance in a fetch manifest. Prepares input for Phase 01a local mode (SPECA_LOCAL_SPEC_DIR). Use when the user wants to pull internal design docs / 設計書 / 要件定義書 into SPECA. Arguments - the root directory (path, ID or URL in the source system), optionally followed by `server=<name>` naming the MCP server (its `[mcp_servers.<name>]` key in Codex).
 ---
 
 # SKILL: Internal Spec Fetch
@@ -35,8 +35,12 @@ language the user writes in. This file is kept identical in
 1. **Root directory**: from the skill argument or the user's request. If
    missing, ask for it (path, ID or URL in the source system) and stop until
    answered.
-2. **Source MCP server**: find the connected MCP tools that can list and read
-   documents (e.g. names containing `filesystem`, `confluence`, `atlassian`,
+2. **Source MCP server**: if the arguments or request name a server
+   (`server=<name>`, or "use <name>"), use only that server's tools — `<name>`
+   is the key of `[mcp_servers.<name>]` in `~/.codex/config.toml` (Codex) or
+   the name in `claude mcp list` (Claude Code); if no connected server has that
+   name, stop and list the connected ones. Otherwise find the connected MCP
+   tools that can list and read documents (e.g. names containing `filesystem`, `confluence`, `atlassian`,
    `notion`, `drive`, `docs`, `wiki`, `sharepoint`, `box`). If several could
    serve the root, ask which one. If none is connected, stop and tell the user
    to connect it first — Codex: `codex mcp add <name> -- <command>` (or
